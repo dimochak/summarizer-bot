@@ -119,8 +119,8 @@ PEOPLE = {11: {"full_name": "Євген К", "username": None}, 12: {"full_name"
 
 
 async def test_rule_is_saved_with_limits(monkeypatch, fake_db):
-    async def parse(chat_id, author, text):
-        assert author == "Дмитро"
+    async def parse(chat_id, author, text, tags):
+        assert author == "Дмитро" and tags == []
         return _parsed(targets=[Target(name="Женя", user_id=11),
                                 Target(name="Даша", user_id=12)]), PEOPLE
 
@@ -153,6 +153,57 @@ async def test_rule_is_not_saved_when_unclear(monkeypatch, fake_db, parsed, expe
     await commands.handle_rule_command(msg)
     assert fake_db["added"] == []
     assert expected in msg.replies[0]
+
+
+# --- теги в правилі ---
+
+class TaggedMsg(Msg):
+    def __init__(self, text, entities):
+        super().__init__(text)
+        self._entities = entities
+
+    def parse_entities(self, types):
+        return {e: t for e, t in self._entities if e.type in types}
+
+
+async def test_tags_resolve_to_exact_users(monkeypatch):
+    """Тег без юзернейма в тексті — просто імʼя; id беремо з самого тегу."""
+    from telegram import MessageEntity, User
+
+    zhenya = User(id=11, first_name="Женя", is_bot=False)
+    text_mention = MessageEntity(MessageEntity.TEXT_MENTION, 22, 4, user=zhenya)
+    mention = MessageEntity(MessageEntity.MENTION, 29, 6)
+    msg = TaggedMsg("ботяндра, нове правило: троль Женю і @dasha",
+                    [(text_mention, "Женю"), (mention, "@dasha")])
+
+    async def fake_db_call(func, *args):
+        assert func.__name__ == "find_user_by_username" and args == (CHAT, "dasha")
+        return {"user_id": 12, "full_name": "Дарʼя", "username": "dasha", "messages_count": 3}
+
+    monkeypatch.setattr(commands, "db_call", fake_db_call)
+    tags = await commands.resolve_tags(msg)
+    assert [(t["tag"], t["user_id"]) for t in tags] == [("Женю", 11), ("@dasha", 12)]
+
+
+async def test_tagged_inactive_user_is_accepted(monkeypatch):
+    """Тегнута людина могла давно не писати — правило все одно приймаємо."""
+    seen = {}
+
+    async def fake_db_call(func, *args):
+        return []  # активних учасників немає
+
+    class FakeLLM:
+        async def ainvoke(self, prompt):
+            seen["prompt"] = prompt
+            return _parsed()
+
+    monkeypatch.setattr(commands, "db_call", fake_db_call)
+    monkeypatch.setattr(commands, "get_structured_llm", lambda *a, **k: FakeLLM())
+    tag = {"tag": "Женю", "user_id": 11, "full_name": "Женя", "username": None,
+           "messages_count": 0}
+    _, people = await commands.parse_rule(CHAT, "Дмитро", "троль Женю", [tag])
+    assert 11 in people
+    assert "«Женю» → user_id 11" in seen["prompt"]
 
 
 async def test_delete_and_list(fake_db):

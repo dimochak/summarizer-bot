@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from langchain_core.prompts import PromptTemplate
+from telegram import MessageEntity
 
 import src.tools.config as config
 from src.core.llm import get_structured_llm
@@ -16,6 +17,7 @@ from src.tools.db import (
     add_rule,
     db_call,
     deactivate_rule,
+    find_user_by_username,
     get_active_rules,
     list_chat_participants,
 )
@@ -86,14 +88,51 @@ def _participants_table(rows: list[dict]) -> str:
     )
 
 
-async def parse_rule(chat_id: int, author_name: str, rule_text: str) -> tuple[ParsedRule, dict]:
+def _mentions(message) -> list[tuple[str, object]]:
+    """(текст тегу, entity) з повідомлення-правила: @username і теги без юзернейма."""
+    parse = getattr(message, "parse_entities", None)
+    if not callable(parse):
+        return []
+    found = parse([MessageEntity.MENTION, MessageEntity.TEXT_MENTION])
+    return [(text, entity) for entity, text in found.items()]
+
+
+async def resolve_tags(message) -> list[dict]:
+    """Учасники, яких тегнули в правилі — з точним user_id.
+
+    Тег без юзернейма в тексті виглядає просто як імʼя: без цього модель
+    бачила б «Женя» і не знала б, котрий саме. А тегнутий @username міг давно
+    не писати й не потрапити в список активних учасників.
+    """
+    chat_id = message.chat.id
+    tags = []
+    for text, entity in _mentions(message):
+        if entity.type == MessageEntity.TEXT_MENTION and entity.user:
+            u = entity.user
+            tags.append({"tag": text, "user_id": u.id, "full_name": u.full_name,
+                         "username": u.username, "messages_count": 0})
+        elif entity.type == MessageEntity.MENTION:
+            row = await db_call(find_user_by_username, chat_id, text.lstrip("@"))
+            if row:
+                tags.append({"tag": text, **row})
+    return tags
+
+
+async def parse_rule(
+    chat_id: int, author_name: str, rule_text: str, tags: list[dict] | None = None
+) -> tuple[ParsedRule, dict]:
     """Розбір правила основною моделлю. Повертає й мапу user_id → учасник."""
     since = int((datetime.now(timezone.utc) - timedelta(days=30)).timestamp())
     participants = await db_call(list_chat_participants, chat_id, since)
+    tags = tags or []
+    known = {p["user_id"] for p in participants}
+    participants += [t for t in tags if t["user_id"] not in known]
+
     prompt = _PARSE_TEMPLATE.format(
         author_name=author_name,
         rule_text=rule_text,
         participants=_participants_table(participants) or "—",
+        tags="\n".join(f"«{t['tag']}» → user_id {t['user_id']}" for t in tags),
     )
     llm = get_structured_llm(ParsedRule, chat_id=chat_id, purpose="chat")
     parsed = await llm.ainvoke(prompt)
@@ -103,7 +142,8 @@ async def parse_rule(chat_id: int, author_name: str, rule_text: str) -> tuple[Pa
 async def _create(message, body: str) -> str:
     chat_id = message.chat.id
     author = message.from_user.full_name if message.from_user else "Творець"
-    parsed, people = await parse_rule(chat_id, author, body.strip())
+    tags = await resolve_tags(message)
+    parsed, people = await parse_rule(chat_id, author, body.strip(), tags)
 
     if not parsed.understood or not parsed.condition:
         return f"Не записав: {parsed.problem or 'не зрозумів, коли саме реагувати'}."
