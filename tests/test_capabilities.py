@@ -21,7 +21,8 @@ def bare_chat(monkeypatch):
 def test_basics_always_listed(bare_chat):
     text = caps.describe_capabilities(CHAT)
     assert "ботяндрік" in text and str(config.MESSAGES_PER_USER) in text
-    assert "save" in text and "баяни" in text
+    assert "save" in text
+    assert "баян" not in text, "пошук баянів боту в списку можливостей не згадуємо"
     for absent in ("Погода", "інтернеті", "голосові", "тривоги", "/summary_now", "гіфкою"):
         assert absent not in text, f"«{absent}» не увімкнено в цьому чаті — не обіцяємо"
 

@@ -40,9 +40,6 @@ def describe_capabilities(chat_id: int) -> str:
         "Для цього треба один раз відкрити мене в приваті й натиснути Start."
     )
 
-    if chat_id in config.PANBOT_CHAT_IDS:
-        lines.append("Помічаю баяни: якщо картинку вже постили в чаті, кажу про це з посиланням на оригінал.")
-
     if chat_id in config.VOICE_CHAT_IDS:
         lines.append("Розшифровую голосові й кружечки. Якщо там лише хропіння — кажу прокидатись.")
 
