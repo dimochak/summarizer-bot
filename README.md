@@ -20,7 +20,9 @@ filter blocks the request, the bot automatically retries at a lower level, down 
 (`ботяндра`, `ботяндрік`, `пан бот`) or a reply to one of its own messages. Phrases
 like "що скажеш" between other people don't trigger it. Whether to actually reply
 is decided by a separate LLM classifier; when it decides not to, the bot silently puts a
-👍 or 🤡 reaction on the message instead of writing anything. Context is assembled from the reply thread
+👍 or 🤡 reaction on the message instead of writing anything. Asked "what can you do?",
+it lists only the features enabled in that chat (built from config in
+`src/panbot/capabilities.py` — add a line there when adding a feature). Context is assembled from the reply thread
 rather than the whole chat. Daily limit: 10 requests per user.
 
 **On-demand summaries.** In chat: "підсумуй останні 100 повідомлень",
