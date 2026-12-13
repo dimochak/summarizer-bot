@@ -2,7 +2,7 @@
 
 Потік:
     тривалість? -> денний ліміт -> завантаження -> Gemini -> запис в історію
-    -> відповідь за шаблоном (speech / snoring / other)
+    -> відповідь за шаблоном (speech / snoring); без слів — мовчки
 
 Розшифровка лягає в messages.text, тож голосові потрапляють і в щоденні
 підсумки, і в контекст PanBot без жодних змін у них.
@@ -29,7 +29,7 @@ TRANSCRIPT_LIMIT = 3500
 MAX_INLINE_BYTES = 14 * 1024 * 1024
 
 LABELS = {"voice": ("🎤", "голосове"), "video_note": ("📹", "кружечок")}
-TEMPLATES = {"speech": "speech.j2", "snoring": "snoring.j2", "other": "noise.j2"}
+TEMPLATES = {"speech": "speech.j2", "snoring": "snoring.j2"}
 
 _TAG = re.compile(r"<[^>]+>")
 
@@ -165,7 +165,11 @@ async def handle_voice(message, is_creator: bool = False) -> None:
         elif analysis.kind == "snoring":
             await _remember(message, f"[{icon} {label}: хропіння]")
         else:
+            # Без слів — мовчимо. Коментарі на кшталт «там нічого нема» за місяць
+            # набрали 2 реакції на 35 штук: це шум, а не жарт. В історію все одно
+            # пишемо, щоб підсумки бачили, що щось надсилали.
             await _remember(message, f"[{icon} {label} без слів]")
+            return
 
         intro = render(TEMPLATES[analysis.kind], **context)
         if analysis.kind != "speech":

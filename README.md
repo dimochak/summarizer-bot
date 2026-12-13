@@ -53,7 +53,8 @@ warning system: use the official alert app for that.
 **Voice messages and video notes.** In chats listed in `VOICE_CHAT_IDS` (none by
 default), the bot transcribes voice messages and round video notes with Gemini and
 replies with a toxic remark plus the transcript ("Невже так складно писати буквами?").
-A snoring-only recording gets a "прокидайся" instead, and forwarding someone else's
+A snoring-only recording gets a "прокидайся" instead, a recording with no words gets
+no reply at all (it is still stored in history), and forwarding someone else's
 voice message earns its own jab. Limits: 5 transcriptions per person per day and
 5 minutes per message. The transcript is stored as the message text, so voice messages
 show up in daily summaries and in PanBot's context. Reply phrases live in

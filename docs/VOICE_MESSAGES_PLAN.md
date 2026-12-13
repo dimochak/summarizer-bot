@@ -64,7 +64,7 @@ voice / video-note update
 | `src/voice/reply.py` | `handle_voice`, `schedule_voice`, history storage, truncation to 3,500 chars |
 | `src/voice/render.py` | Jinja2 environment (autoescape, `StrictUndefined`) and the `uk_duration` filter ("2 хвилини 5 секунд") |
 | `src/voice/templates/analyze.j2` | Prompt for Gemini |
-| `src/voice/templates/{speech,snoring,noise,too_long,limit,failed}.j2` | Toxic phrase lists, picked with Jinja's `random` filter. Branches: creator → forwarded → video note → default |
+| `src/voice/templates/{speech,snoring,too_long,limit,failed}.j2` | Toxic phrase lists (no-speech notes get no reply), picked with Jinja's `random` filter. Branches: creator → forwarded → video note → default |
 | `src/voice/templates/transcript.j2` | `🎙 <b>name</b>:` + `<blockquote expandable>transcript</blockquote>` |
 | `src/core/llm.py` | Purpose `voice`, forced to Gemini; `VOICE_GEMINI_MODEL_NAME` override |
 | `src/tools/db.py` | `voice_limits` table, `claim_voice_slot` / `release_voice_slot`, retention cleanup |

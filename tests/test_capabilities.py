@@ -66,3 +66,28 @@ def test_current_message_addressed_to_bot_directly():
     human = _render()[-1].content
     assert human.startswith("Тобі пише Микола")
     assert "Користувач Микола написав" not in human
+
+
+@pytest.mark.parametrize("custom_role", ["", "помічник"])
+def test_short_answers_by_default_even_with_custom_role(custom_role):
+    """За місяць медіана відповіді — 313 символів, кожна десята довша за 950,
+    а люди самі дописували «одним словом» і «без зайвих слів»."""
+    system = _render(custom_role=custom_role)[0].content
+    assert "1–3 реченнями" in system
+    assert "дотримуйся його точно" in system, "формат від користувача має пріоритет"
+
+
+def test_sources_rule_only_when_there_are_facts():
+    without = _render()[0].content
+    with_facts = _render(facts_block="НБУ продав $1,46 млрд. https://bank.gov.ua/x")[0].content
+    assert "найвагоміші посилання" not in without
+    assert "найвагоміші посилання" in with_facts
+    assert "https://bank.gov.ua/x" in with_facts
+
+
+def test_facts_agent_treats_world_questions_as_web_search():
+    """«Нагадай, які були проблеми з Кримським мостом» агент шукав у чаті."""
+    from src.agent.graph import FACTS_SYSTEM_PROMPT
+
+    assert "«нагадай»" in FACTS_SYSTEM_PROMPT
+    assert "першоджерела" in FACTS_SYSTEM_PROMPT
