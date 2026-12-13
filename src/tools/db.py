@@ -869,3 +869,19 @@ def list_chat_participants(chat_id: int, since_ts_utc: int, limit: int = 80) -> 
             (chat_id, since_ts_utc, config.BOT_USER_ID, limit),
         )
         return list(cur.fetchall())
+
+
+def find_user_by_username(chat_id: int, username: str) -> dict | None:
+    """Учасник чату за точним юзернеймом — за всю збережену історію, а не лише активні."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT user_id, MAX(full_name) AS full_name, MAX(username) AS username,
+                      COUNT(*) AS messages_count
+               FROM messages
+               WHERE chat_id = %s AND lower(username) = lower(%s) AND user_id IS NOT NULL
+               GROUP BY user_id
+               ORDER BY messages_count DESC
+               LIMIT 1""",
+            (chat_id, username),
+        )
+        return cur.fetchone()
