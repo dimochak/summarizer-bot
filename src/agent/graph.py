@@ -16,6 +16,7 @@ from langchain_core.messages import HumanMessage
 import src.tools.config as config
 from src.agent.tools import build_tools
 from src.core.llm import get_llm, resolve_provider
+from src.panbot.vision import Image, with_image
 
 # Вбудований пошук OpenAI: він і шукає, і повертає джерела. Окремий сервіс
 # (Tavily, Brave) і ще один API-ключ для цього не потрібні.
@@ -103,6 +104,11 @@ FACTS_SYSTEM_PROMPT = """Ти — допоміжний модуль бота в 
   (дослідження, офіційні звіти, сайти відомств) і чітко розділяй доведені
   результати та гіпотези.
 - Якщо потрібні деталі зі знайденої сторінки, відкрий її через web_fetch.
+- Якщо до повідомлення додано картинку — вона є частиною питання. Шукай
+  лише тоді, коли на ній є щось, про що треба дізнатись у світі (модель
+  машини, місце, людина з новин, товар). Якщо питають, що на картинці чи що
+  на ній написано, — це не пошук: поверни NONE, відповідь дасть інший модуль,
+  який теж бачить картинку.
 - Будь ощадливим: це живий чат, і кожен зайвий пошук — це секунди чекання.
   Зазвичай достатньо ОДНОГО пошуку. Не перевіряй те саме в кількох джерелах,
   якщо перше дало відповідь.
@@ -112,8 +118,13 @@ FACTS_SYSTEM_PROMPT = """Ти — допоміжний модуль бота в 
 NO_FACTS_MARKER = "NONE"
 
 
-async def gather_facts(chat_id: int, user_message: str) -> str:
-    """Повертає конспект фактів або порожній рядок, якщо інструменти не потрібні."""
+async def gather_facts(chat_id: int, user_message: str, image: Image | None = None) -> str:
+    """Повертає конспект фактів або порожній рядок, якщо інструменти не потрібні.
+
+    Картинку агент теж бачить: «що це за машина і скільки вона коштує» без
+    неї не знайти. Описувати саму картинку тут не треба — фінальний етап
+    бачить її сам.
+    """
     today = datetime.now(tz=config.KYIV).strftime("%d.%m.%Y")
 
     # Вбудований пошук доступний лише через Responses API і лише в OpenAI.
@@ -130,7 +141,7 @@ async def gather_facts(chat_id: int, user_message: str) -> str:
     )
 
     result = await agent.ainvoke(
-        {"messages": [HumanMessage(content=user_message)]},
+        {"messages": [HumanMessage(content=with_image(user_message, image))]},
         config={"recursion_limit": config.AGENT_MAX_STEPS * 2},
     )
 

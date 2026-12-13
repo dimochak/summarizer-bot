@@ -83,7 +83,7 @@ async def test_agent_failure_does_not_break_the_reply(monkeypatch):
 
     captured = []
 
-    async def failing_agent(chat_id, user_message):
+    async def failing_agent(chat_id, user_message, **kwargs):
         raise RuntimeError("агент впав")
 
     async def mock_gen_resp(self, **kwargs):

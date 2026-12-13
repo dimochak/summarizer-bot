@@ -34,6 +34,7 @@ from src.panbot.helpers import (
 )
 from src.panbot.formatting import format_telegram_html
 from src.panbot.models import ReplyDecision
+from src.panbot.vision import fetch_image
 from src.panbot.exceptions import SarcasmLimitExceeded
 from src.reactions.react import schedule_reaction
 from src.save.handler import SAVE_PATTERN
@@ -83,7 +84,7 @@ async def should_reply_with_agent(message: Message) -> ReplyDecision | None:
     reply_to_text = None
     is_reply_to_bot = False
     if getattr(message, "reply_to_message", None):
-        reply_to_text = message.reply_to_message.text or ""
+        reply_to_text = message.reply_to_message.text or message.reply_to_message.caption or ""
         chat_id = message.chat.id if getattr(message, "chat", None) else None
         reply_to_id = message.reply_to_message.message_id
         if chat_id and reply_to_id:
@@ -180,7 +181,8 @@ async def get_panbot_response(message: Message) -> str:
             f"Спробуйте завтра, можливо, до того часу ваші питання стануть розумнішими! 🙄"
         )
 
-    user_message = message.text or ""
+    # Фото з підписом «ботяндра, …» — теж виклик, і питання тоді в підписі.
+    user_message = message.text or message.caption or ""
     user_name = message.from_user.full_name if message.from_user else "Невідомий пасажир"
 
     # Спроба вважається витраченою лише тоді, коли користувач отримав
@@ -217,6 +219,9 @@ async def get_panbot_response(message: Message) -> str:
 
         custom_role = await db_call(get_custom_role, chat_id)
 
+        # Картинка з самого виклику або з повідомлення, на яке відповідають.
+        image = await fetch_image(message)
+
         # Етап 1 — збір фактів інструментами, без персони.
         # Етап 2 (нижче) надає їм голос. Розділення тримає сарказм живим:
         # у tool-calling циклі фінальний текст моделі дрейфує в бік
@@ -224,7 +229,7 @@ async def get_panbot_response(message: Message) -> str:
         facts_block = ""
         if chat_id in config.AGENT_CHAT_IDS:
             try:
-                facts_block = await gather_facts(chat_id, user_message)
+                facts_block = await gather_facts(chat_id, user_message, image=image)
             except Exception as e:
                 # Агент — доповнення, а не умова відповіді: без фактів бот
                 # просто відповість як раніше.
@@ -241,6 +246,7 @@ async def get_panbot_response(message: Message) -> str:
                 custom_role=custom_role,
                 is_creator=is_creator,
                 facts_block=facts_block,
+                image=image,
             )
         except Exception as e:
             config.log.exception("Error generating response: %s", e)
@@ -252,6 +258,61 @@ async def get_panbot_response(message: Message) -> str:
 
     new_count = await db_call(increment_panbot_usage, user_id, chat_id, today)
     return _append_quota_notice(response, daily_limit - new_count)
+
+
+async def _panbot_reply(msg: Message, chat: Chat) -> None:
+    """Вирішує, чи відповідати на виклик, і відповідає.
+
+    Спільне для тексту й фото з підписом: інакше «ботяндра, що тут написано?»
+    підписом до картинки лишався б без відповіді.
+    """
+    reply_decision = await should_reply_with_agent(msg)
+    if reply_decision is None:
+        return
+
+    if not reply_decision.reply:
+        # Замість текстової «іронічної відмови» — лише реакція. Готові
+        # фрази-відмови були однакові на будь-що й часто виходили не в тему.
+        await _react(msg, reply_decision.reaction)
+        return
+
+    placeholder = None
+    try:
+        response, placeholder = await _respond_with_progress(msg)
+        # Ensure response is a string before replying and storing
+        response_str = str(response) if response is not None else ""
+        formatted_response = format_telegram_html(response_str)
+        bot_message = await _send_or_edit(
+            msg, placeholder, formatted_response, parse_mode=ParseMode.HTML
+        )
+        bot_ts = bot_message.date
+        if bot_ts.tzinfo is None:
+            bot_ts = bot_ts.replace(tzinfo=timezone.utc)
+        await db_call(
+            add_message,
+            chat.id,
+            bot_message.message_id,
+            config.BOT_USER_ID,
+            None,
+            "PanBot",
+            response_str,
+            msg.message_id,
+            utc_ts(bot_ts.astimezone(timezone.utc)),
+        )
+
+    except SarcasmLimitExceeded as e:
+        # Плейсхолдер уже міг вилетіти — тоді правимо його, а не лишаємо
+        # висіти з «шукаю…» назавжди.
+        await _send_or_edit(msg, placeholder, str(e))
+
+    except Exception as e:
+        config.log.exception(f"Error in PanBot response: {e}")
+        await _send_or_edit(
+            msg,
+            placeholder,
+            "Щось пішло не так з моїм сарказмом... "
+            "Можливо, ваше питання було занадто складним для мого штучного інтелекту 🤖",
+        )
 
 
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -293,55 +354,8 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if msg.reply_to_message and SAVE_PATTERN.match(str(text)):
         return
 
-    # Check if PanBot should reply to this message
     if chat.id in config.PANBOT_CHAT_IDS:
-        reply_decision = await should_reply_with_agent(msg)
-        if reply_decision is None:
-            return
-
-        if not reply_decision.reply:
-            # Замість текстової «іронічної відмови» — лише реакція. Готові
-            # фрази-відмови були однакові на будь-що й часто виходили не в тему.
-            await _react(msg, reply_decision.reaction)
-            return
-
-        placeholder = None
-        try:
-            response, placeholder = await _respond_with_progress(msg)
-            # Ensure response is a string before replying and storing
-            response_str = str(response) if response is not None else ""
-            formatted_response = format_telegram_html(response_str)
-            bot_message = await _send_or_edit(
-                msg, placeholder, formatted_response, parse_mode=ParseMode.HTML
-            )
-            bot_ts = bot_message.date
-            if bot_ts.tzinfo is None:
-                bot_ts = bot_ts.replace(tzinfo=timezone.utc)
-            await db_call(
-                add_message,
-                chat.id,
-                bot_message.message_id,
-                config.BOT_USER_ID,
-                None,
-                "PanBot",
-                response_str,
-                msg.message_id,
-                utc_ts(bot_ts.astimezone(timezone.utc)),
-            )
-
-        except SarcasmLimitExceeded as e:
-            # Плейсхолдер уже міг вилетіти — тоді правимо його, а не лишаємо
-            # висіти з «шукаю…» назавжди.
-            await _send_or_edit(msg, placeholder, str(e))
-
-        except Exception as e:
-            config.log.exception(f"Error in PanBot response: {e}")
-            await _send_or_edit(
-                msg,
-                placeholder,
-                "Щось пішло не так з моїм сарказмом... "
-                "Можливо, ваше питання було занадто складним для мого штучного інтелекту 🤖",
-            )
+        await _panbot_reply(msg, chat)
 
 
 async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -403,6 +417,25 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         config.log.info(f"Photo/document stored: chat {chat.id} msg {msg.message_id}")
     except Exception as e:
         config.log.exception("upsert_photo_message failed: %s", e)
+
+    # Підпис до фото — теж репліка в розмові. До on_message фото не доходять,
+    # тож без цього підписи випадали з історії, підсумків і контексту бота.
+    caption = getattr(msg, "caption", None)
+    if caption:
+        try:
+            await db_call(
+                add_message,
+                chat.id,
+                msg.message_id,
+                msg.from_user.id if msg.from_user else None,
+                msg.from_user.username if msg.from_user else None,
+                msg.from_user.full_name if msg.from_user else None,
+                f"[🖼 фото] {caption}",
+                msg.reply_to_message.message_id if msg.reply_to_message else None,
+                ts_utc_int,
+            )
+        except Exception as e:
+            config.log.exception("Storing photo caption failed: %s", e)
 
     # Новини з каналів зазвичай пересилають фото з підписом, а такі
     # повідомлення до on_message не доходять — тож реакцію перевіряємо й тут.
@@ -466,6 +499,11 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
             except Exception as e:
                 config.log.exception(f"Error generating duplicate photo response: {e}")
+            return
+
+        # «Ботяндра, що тут написано?» підписом до самої картинки.
+        if caption:
+            await _panbot_reply(msg, chat)
 
 
 

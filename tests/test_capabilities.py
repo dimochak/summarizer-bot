@@ -22,6 +22,7 @@ def test_basics_always_listed(bare_chat):
     text = caps.describe_capabilities(CHAT)
     assert "ботяндрік" in text and str(config.MESSAGES_PER_USER) in text
     assert "save" in text
+    assert "картинки" in text
     assert "баян" not in text, "пошук баянів боту в списку можливостей не згадуємо"
     for absent in ("Погода", "інтернеті", "голосові", "тривоги", "/summary_now", "гіфкою"):
         assert absent not in text, f"«{absent}» не увімкнено в цьому чаті — не обіцяємо"
@@ -49,7 +50,8 @@ def test_web_search_only_with_openai(bare_chat, monkeypatch):
 def _render(**overrides):
     values = {"quoted_block": "", "traits_block": "", "custom_role": "", "is_creator": False,
               "facts_block": "", "capabilities": "- вмію щось", "history": [],
-              "user_name": "Микола", "user_message": "привіт", **overrides}
+              "user_name": "Микола", "user_message": "привіт",
+              "has_image": False, "image_from_reply": False, **overrides}
     return get_chat_prompt().format_messages(**values)
 
 
