@@ -62,7 +62,7 @@ class PanBotEngine:
         reply_to_text: str | None,
         is_reply_to_bot: bool,
         has_trigger: bool,
-    ) -> bool:
+    ) -> ReplyDecision:
         chat_id = message.chat.id
         llm = get_structured_llm(ReplyDecision, chat_id=chat_id, purpose="decision")
         prompt = get_reply_decision_prompt().format(
@@ -72,5 +72,4 @@ class PanBotEngine:
             reply_to_text=reply_to_text or "",
         )
 
-        result = await llm.ainvoke(prompt)
-        return bool(result.reply)
+        return await llm.ainvoke(prompt)
