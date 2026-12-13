@@ -26,6 +26,17 @@ TRAITS_MODEL_NAME = os.getenv("TRAITS_LLM_MODEL", "gpt-5")
 AGENT_OPENAI_MODEL_NAME = os.getenv("AGENT_OPENAI_MODEL_NAME", "")
 AGENT_GEMINI_MODEL_NAME = os.getenv("AGENT_GEMINI_MODEL_NAME", "")
 
+# Правила автономних реакцій: фільтр біжить на багатьох повідомленнях, тож
+# потрібна швидка й дешева модель, а не основна.
+RULES_OPENAI_MODEL_NAME = os.getenv("RULES_OPENAI_MODEL_NAME", "gpt-5.4-nano")
+RULES_GEMINI_MODEL_NAME = os.getenv("RULES_GEMINI_MODEL_NAME", "gemini-3.5-flash-lite")
+RULES_REASONING_EFFORT = os.getenv("RULES_REASONING_EFFORT", "low")
+RULE_COOLDOWN_SECONDS = int(os.getenv("RULE_COOLDOWN_SECONDS", "3600"))
+RULE_DAILY_LIMIT = int(os.getenv("RULE_DAILY_LIMIT", "5"))
+# Аварійна стеля викликів дешевої моделі на чат за день. У найгіршому випадку
+# (правило «на будь-кого») це ≈ кількість повідомлень: медіана ~1050, пік ~1700.
+RULES_MAX_CHECKS_PER_DAY = int(os.getenv("RULES_MAX_CHECKS_PER_DAY", "2000"))
+
 # Голосові й кружечки розбирає Gemini незалежно від провайдера чату: він бере
 # OGG і MP4 як є і, на відміну від Whisper, чує не лише мову, а й хропіння.
 # Порожнє значення — основна модель Gemini.
@@ -235,6 +246,11 @@ log.info(f"AGENT_CHAT_IDS={AGENT_CHAT_IDS}")
 log.info(f"AGENT_OPENAI_MODEL_NAME={AGENT_OPENAI_MODEL_NAME}")
 log.info(f"AGENT_GEMINI_MODEL_NAME={AGENT_GEMINI_MODEL_NAME}")
 log.info(f"AGENT_MAX_STEPS={AGENT_MAX_STEPS}")
+log.info(
+    f"RULES: openai={RULES_OPENAI_MODEL_NAME}, gemini={RULES_GEMINI_MODEL_NAME}, "
+    f"effort={RULES_REASONING_EFFORT}, cooldown={RULE_COOLDOWN_SECONDS}s, "
+    f"daily_limit={RULE_DAILY_LIMIT}, max_checks/day={RULES_MAX_CHECKS_PER_DAY}"
+)
 log.info(f"AGENT_WEB_SEARCH={AGENT_WEB_SEARCH}")
 log.info(f"REACTIONS_DIR={REACTIONS_DIR}")
 log.info(f"ALERTS_SOURCE={ALERTS_SOURCE}")

@@ -37,6 +37,8 @@ from src.panbot.models import ReplyDecision
 from src.panbot.vision import fetch_image
 from src.panbot.exceptions import SarcasmLimitExceeded
 from src.reactions.react import schedule_reaction
+from src.rules.commands import handle_rule_command
+from src.rules.matcher import schedule_rules
 from src.save.handler import SAVE_PATTERN
 from src.voice.reply import schedule_voice
 from src.summarizer.summarizer import summarize_day
@@ -260,21 +262,22 @@ async def get_panbot_response(message: Message) -> str:
     return _append_quota_notice(response, daily_limit - new_count)
 
 
-async def _panbot_reply(msg: Message, chat: Chat) -> None:
+async def _panbot_reply(msg: Message, chat: Chat) -> bool:
     """Вирішує, чи відповідати на виклик, і відповідає.
 
     Спільне для тексту й фото з підписом: інакше «ботяндра, що тут написано?»
-    підписом до картинки лишався б без відповіді.
+    підписом до картинки лишався б без відповіді. Повертає False, якщо бота
+    взагалі не кликали — тоді повідомлення йде на перевірку правил.
     """
     reply_decision = await should_reply_with_agent(msg)
     if reply_decision is None:
-        return
+        return False
 
     if not reply_decision.reply:
         # Замість текстової «іронічної відмови» — лише реакція. Готові
         # фрази-відмови були однакові на будь-що й часто виходили не в тему.
         await _react(msg, reply_decision.reaction)
-        return
+        return True
 
     placeholder = None
     try:
@@ -313,6 +316,20 @@ async def _panbot_reply(msg: Message, chat: Chat) -> None:
             "Щось пішло не так з моїм сарказмом... "
             "Можливо, ваше питання було занадто складним для мого штучного інтелекту 🤖",
         )
+
+    return True
+
+
+async def _call_or_rules(context, msg: Message, chat: Chat) -> None:
+    """Явний виклик — звичайна відповідь; інакше — перевірка правил у фоні.
+
+    Команди правил перехоплюємо до класифікатора відповіді: інакше той міг
+    би вирішити «не відповідати» і поставити 👍 замість запису правила.
+    """
+    if await handle_rule_command(msg):
+        return
+    if not await _panbot_reply(msg, chat):
+        schedule_rules(context, msg)
 
 
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -355,7 +372,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if chat.id in config.PANBOT_CHAT_IDS:
-        await _panbot_reply(msg, chat)
+        await _call_or_rules(context, msg, chat)
 
 
 async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -503,7 +520,7 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         # «Ботяндра, що тут написано?» підписом до самої картинки.
         if caption:
-            await _panbot_reply(msg, chat)
+            await _call_or_rules(context, msg, chat)
 
 
 

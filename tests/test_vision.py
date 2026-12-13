@@ -231,19 +231,25 @@ def _photo_update(caption, chat_id):
 def photo_env(monkeypatch):
     import src.tools.handlers as handlers_mod
 
-    state = {"stored": [], "panbot": []}
+    state = {"stored": [], "panbot": [], "rules": []}
 
     async def fake_db_call(func, *args, **kwargs):
         if func.__name__ == "add_message":
             state["stored"].append(args[5])
+        if func.__name__ == "should_reply":
+            return "ботяндра" in (args[0].caption or "")
         return None  # дубліката немає
 
     async def fake_panbot(msg, chat):
+        if "ботяндра" not in (msg.caption or ""):
+            return False
         state["panbot"].append(msg.message_id)
+        return True
 
     monkeypatch.setattr(handlers_mod, "db_call", fake_db_call)
     monkeypatch.setattr(handlers_mod, "_panbot_reply", fake_panbot)
     monkeypatch.setattr(handlers_mod, "schedule_reaction", lambda *a, **k: None)
+    monkeypatch.setattr(handlers_mod, "schedule_rules", lambda ctx, m: state["rules"].append(m.message_id))
     monkeypatch.setattr(config, "PANBOT_CHAT_IDS", {1})
     return handlers_mod, state
 

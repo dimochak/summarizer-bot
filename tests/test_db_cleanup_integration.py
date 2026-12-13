@@ -252,3 +252,29 @@ def test_top_posts_counts_people_not_emojis_and_skips_self(live_db):
         assert [(r["message_id"], r["reactors"]) for r in top] == [(2, 2), (1, 1)]
     finally:
         wipe()
+
+
+def test_rule_claim_respects_cooldown_daily_limit_and_deactivation(live_db):
+    from src.tools.db import add_rule, claim_rule_fire, deactivate_rule, get_active_rules
+
+    chat = -100999555
+    rule_id = add_rule(chat, 1, 0, "текст", "умова", "reaction", "", "🤡", [11, 12],
+                       "Євген, Дарʼя", 100, 2)
+    try:
+        (stored,) = get_active_rules(chat)
+        assert stored["user_ids"] == [11, 12] and stored["reaction"] == "🤡"
+
+        assert claim_rule_fire(rule_id, 1_000, "d1") is True
+        assert claim_rule_fire(rule_id, 1_050, "d1") is False, "кулдаун"
+        assert claim_rule_fire(rule_id, 1_200, "d1") is True
+        assert claim_rule_fire(rule_id, 1_400, "d1") is False, "денний ліміт 2"
+        assert claim_rule_fire(rule_id, 1_600, "d2") is True, "новий день — лічильник з нуля"
+
+        assert deactivate_rule(chat, rule_id) is True
+        assert deactivate_rule(chat, rule_id) is False
+        assert get_active_rules(chat) == []
+        assert claim_rule_fire(rule_id, 9_999, "d3") is False, "вимкнене правило не спрацьовує"
+    finally:
+        with live_db() as conn:
+            conn.cursor().execute("DELETE FROM bot_rules WHERE chat_id = %s", (chat,))
+            conn.commit()
