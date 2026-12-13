@@ -25,6 +25,14 @@ it lists only the features enabled in that chat (built from config in
 `src/panbot/capabilities.py` — add a line there when adding a feature). Context is assembled from the reply thread
 rather than the whole chat. Daily limit: 10 requests per user.
 
+**Pictures.** Call the bot in a reply to a photo, or in the photo's own caption
+("ботяндра, що тут написано?"), and it sees the picture: reads text from screenshots,
+describes what's on it, judges memes. The image goes both to the fact-gathering agent
+(so it can look up what's in it) and to the final reply. Photos and image documents
+(JPEG, PNG, WebP, GIF up to 10 MB) are supported; videos, GIFs-as-animations and
+stickers are not. Photo captions are now stored in history as `[🖼 фото] <caption>`,
+so they show up in summaries and the bot's context (`src/panbot/vision.py`).
+
 **On-demand summaries.** In chat: "підсумуй останні 100 повідомлень",
 "що було за 5 годин", "що відбулось за 30 хв".
 

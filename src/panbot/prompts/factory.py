@@ -13,7 +13,7 @@ def get_chat_prompt():
         MessagesPlaceholder(variable_name="history"),
         HumanMessagePromptTemplate.from_template_file(
             "src/panbot/templates/human.j2", 
-            input_variables=["user_name", "user_message"], 
+            input_variables=["user_name", "user_message", "has_image", "image_from_reply"], 
             template_format="jinja2"
         ),
     ])

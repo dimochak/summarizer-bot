@@ -1,9 +1,11 @@
 from langchain_core.globals import set_debug
+from langchain_core.messages import HumanMessage
 from src.core.llm import get_structured_llm
 from src.panbot.prompts.factory import get_chat_prompt, get_reply_decision_prompt
 from src.panbot.history.manager import ChatContextHistory
 from src.panbot.capabilities import describe_capabilities
 from src.panbot.models import BotResponse, ReplyDecision
+from src.panbot.vision import Image, with_image
 from src.tools.config import log
 from src.tools.db import db_call
 
@@ -13,12 +15,10 @@ class PanBotEngine:
         if debug:
             set_debug(True)
 
-    async def generate_response(self, message, quoted_block: str, traits_block: str, user_name: str, user_message: str, custom_role: str = None, is_creator: bool = False, facts_block: str = ""):
+    async def generate_response(self, message, quoted_block: str, traits_block: str, user_name: str, user_message: str, custom_role: str = None, is_creator: bool = False, facts_block: str = "", image: Image | None = None):
         chat_id = message.chat.id
         reply_to_id = message.reply_to_message.message_id if message.reply_to_message else None
         llm = get_structured_llm(BotResponse, chat_id=chat_id, purpose="chat")
-
-        chain = self.prompt | llm
 
         # Історію підставляємо самі, без RunnableWithMessageHistory. Той шар
         # існував лише заради цієї підстановки: зворотний бік — дозапис
@@ -44,15 +44,23 @@ class PanBotEngine:
             "is_creator": is_creator,
             "facts_block": facts_block,
             "capabilities": describe_capabilities(chat_id),
+            "has_image": image is not None,
+            "image_from_reply": bool(image and image.from_reply),
         }
         
         log.info(
             f"Invoking PanBotEngine for chat {chat_id}: "
             f"custom_role='{custom_role}', history={len(history_messages)} msgs, "
-            f"facts={'yes' if facts_block else 'no'}"
+            f"facts={'yes' if facts_block else 'no'}, image={'yes' if image else 'no'}"
         )
 
-        result = await chain.ainvoke(input_data)
+        messages = await self.prompt.aformat_messages(**input_data)
+        if image is not None:
+            # Шаблон дає лише текст; картинку чіпляємо до останнього —
+            # поточного — повідомлення, щоб модель бачила її поруч із питанням.
+            messages[-1] = HumanMessage(content=with_image(messages[-1].content, image))
+
+        result = await llm.ainvoke(messages)
 
         log.info(f"PanBotEngine result: {result.response}")
         return result.response
