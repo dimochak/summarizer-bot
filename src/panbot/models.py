@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 class BotResponse(BaseModel):
@@ -6,3 +8,12 @@ class BotResponse(BaseModel):
 
 class ReplyDecision(BaseModel):
     reply: bool = Field(description="Whether the bot should reply to the message. Must be true or false.")
+    # Коли бот не відповідає текстом, він ставить реакцію на повідомлення.
+    # Вибір — у тому ж виклику класифікатора, без окремого запиту до моделі.
+    reaction: Literal["👍", "🤡"] = Field(
+        default="👍",
+        description=(
+            "Реакція, якщо reply=false: 👍 — репліка нормальна, доречна чи смішна; "
+            "🤡 — безглузда, дурна або порожня провокація."
+        ),
+    )

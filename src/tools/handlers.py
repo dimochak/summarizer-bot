@@ -33,6 +33,7 @@ from src.panbot.helpers import (
     get_traits_block,
 )
 from src.panbot.formatting import format_telegram_html
+from src.panbot.models import ReplyDecision
 from src.panbot.exceptions import SarcasmLimitExceeded
 from src.reactions.react import schedule_reaction
 from src.save.handler import SAVE_PATTERN
@@ -59,19 +60,19 @@ INITIAL_PLACEHOLDERS = [
     "🎯 Цікаво, скільки разів ви сьогодні минули суть повз вуха?",
 ]
 
-SKIP_REPLY_MESSAGES = [
-    "👍 Іронічний лайк за думку. Наступного разу спробуй здивувати сильніше.",
-    "😏 Ставлю уявний лайк. І ні, відповідати більше не буду.",
-    "🤏 Ось тобі міні-реакція, бо повноцінна відповідь тут зайва.",
-    "🫡 Зараховано. Реакція є, сенсу — як завжди, на мінімалках.",
-    "🙃 Іронічно схвалюю. Без продовження, щоб не зіпсувати момент.",
-]
-
 panbot_engine = PanBotEngine(debug=config.LANGCHAIN_DEBUG)
 summary_engine = SummaryEngine()
 
 
-async def should_reply_with_agent(message: Message) -> bool | None:
+async def _react(message: Message, emoji: str) -> None:
+    try:
+        await message.set_reaction(emoji)
+    except Exception as e:
+        # Чат міг обмежити набір реакцій — тоді просто мовчимо.
+        config.log.warning(f"PanBot: не вдалось поставити реакцію {emoji}: {e}")
+
+
+async def should_reply_with_agent(message: Message) -> ReplyDecision | None:
     if not await db_call(should_reply, message):
         return None
 
@@ -98,7 +99,7 @@ async def should_reply_with_agent(message: Message) -> bool | None:
         )
     except Exception as e:
         config.log.exception("Reply agent failed, fallback to should_reply: %s", e)
-        return True
+        return ReplyDecision(reply=True)
 
 FALLBACK_RESPONSES = [
     "О, у мене технічні проблеми! Як символічно для нашого розмови 🙄",
@@ -298,15 +299,15 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if reply_decision is None:
             return
 
+        if not reply_decision.reply:
+            # Замість текстової «іронічної відмови» — лише реакція. Готові
+            # фрази-відмови були однакові на будь-що й часто виходили не в тему.
+            await _react(msg, reply_decision.reaction)
+            return
+
         placeholder = None
         try:
-            if reply_decision:
-                response, placeholder = await _respond_with_progress(msg)
-            else:
-                # Рішення НЕ відповідати не повинно коштувати повного виклику LLM:
-                # раніше воно генерувало відмову тією ж моделлю, що й справжню
-                # відповідь, і при цьому не списувало квоту.
-                response = random.choice(SKIP_REPLY_MESSAGES)
+            response, placeholder = await _respond_with_progress(msg)
             # Ensure response is a string before replying and storing
             response_str = str(response) if response is not None else ""
             formatted_response = format_telegram_html(response_str)

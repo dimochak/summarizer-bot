@@ -2,6 +2,7 @@ from langchain_core.globals import set_debug
 from src.core.llm import get_structured_llm
 from src.panbot.prompts.factory import get_chat_prompt, get_reply_decision_prompt
 from src.panbot.history.manager import ChatContextHistory
+from src.panbot.capabilities import describe_capabilities
 from src.panbot.models import BotResponse, ReplyDecision
 from src.tools.config import log
 from src.tools.db import db_call
@@ -42,6 +43,7 @@ class PanBotEngine:
             "custom_role": custom_role or "",
             "is_creator": is_creator,
             "facts_block": facts_block,
+            "capabilities": describe_capabilities(chat_id),
         }
         
         log.info(
@@ -62,7 +64,7 @@ class PanBotEngine:
         reply_to_text: str | None,
         is_reply_to_bot: bool,
         has_trigger: bool,
-    ) -> bool:
+    ) -> ReplyDecision:
         chat_id = message.chat.id
         llm = get_structured_llm(ReplyDecision, chat_id=chat_id, purpose="decision")
         prompt = get_reply_decision_prompt().format(
@@ -72,5 +74,4 @@ class PanBotEngine:
             reply_to_text=reply_to_text or "",
         )
 
-        result = await llm.ainvoke(prompt)
-        return bool(result.reply)
+        return await llm.ainvoke(prompt)

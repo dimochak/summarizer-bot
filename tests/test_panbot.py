@@ -43,8 +43,10 @@ def test_should_reply_with_agent_skips_when_should_reply_false(monkeypatch):
 
 
 def test_should_reply_with_agent_uses_agent_decision(monkeypatch):
+    from src.panbot.models import ReplyDecision
+
     async def mock_decide(*args, **kwargs):
-        return False
+        return ReplyDecision(reply=False, reaction="🤡")
 
     from src.tools import handlers as handlers_mod
     monkeypatch.setattr(handlers_mod.panbot_engine, "should_reply_by_agent", mock_decide)
@@ -53,7 +55,83 @@ def test_should_reply_with_agent_uses_agent_decision(monkeypatch):
 
     import asyncio
     result = asyncio.run(should_reply_with_agent(msg))
-    assert result is False
+    assert result.reply is False and result.reaction == "🤡"
+
+
+def test_decision_failure_falls_back_to_reply(monkeypatch):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("модель лягла")
+
+    from src.tools import handlers as handlers_mod
+    monkeypatch.setattr(handlers_mod.panbot_engine, "should_reply_by_agent", boom)
+
+    import asyncio
+    result = asyncio.run(should_reply_with_agent(FakeMessage("Пан бот, привіт", user_id=123, message_id=1)))
+    assert result.reply is True
+
+
+def test_reaction_defaults_to_like_and_rejects_others():
+    from pydantic import ValidationError
+    from src.panbot.models import ReplyDecision
+
+    assert ReplyDecision(reply=False).reaction == "👍"
+    with pytest.raises(ValidationError):
+        ReplyDecision(reply=False, reaction="💩")
+
+
+class _ReactingMessage(FakeMessage):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reactions = []
+        self.replies = []
+        self.reply_to_message = None
+
+    async def set_reaction(self, emoji):
+        self.reactions.append(emoji)
+
+    async def reply_text(self, *args, **kwargs):
+        self.replies.append(args)
+
+
+@pytest.mark.parametrize("emoji", ["👍", "🤡"])
+async def test_no_reply_means_reaction_not_text(monkeypatch, emoji):
+    """Бот, вирішивши не відповідати, лише ставить реакцію — без «іронічних» фраз."""
+    from src.panbot.models import ReplyDecision
+    import src.tools.handlers as handlers_mod
+
+    async def fake_db_call(func, *args, **kwargs):
+        return None
+
+    async def decide(message):
+        return ReplyDecision(reply=False, reaction=emoji)
+
+    async def must_not_generate(message):
+        raise AssertionError("відповідь не мала генеруватись")
+
+    monkeypatch.setattr(config, "KNOWN_CHAT_IDS", {1})
+    monkeypatch.setattr(config, "PANBOT_CHAT_IDS", {1})
+    monkeypatch.setattr(handlers_mod, "db_call", fake_db_call)
+    monkeypatch.setattr(handlers_mod, "schedule_reaction", lambda *a: None)
+    monkeypatch.setattr(handlers_mod, "should_reply_with_agent", decide)
+    monkeypatch.setattr(handlers_mod, "_respond_with_progress", must_not_generate)
+
+    msg = _ReactingMessage("ботяндра лол", user_id=123, message_id=5)
+    msg.from_user.username = None
+    upd = type("U", (), {"effective_message": msg, "effective_chat": msg.chat})()
+    await handlers_mod.on_message(upd, type("Ctx", (), {"application": None})())
+
+    assert msg.reactions == [emoji]
+    assert msg.replies == []
+
+
+async def test_failed_reaction_is_swallowed(monkeypatch):
+    import src.tools.handlers as handlers_mod
+
+    class NoReactions(_ReactingMessage):
+        async def set_reaction(self, emoji):
+            raise RuntimeError("REACTION_INVALID")
+
+    await handlers_mod._react(NoReactions("x", user_id=1, message_id=1), "🤡")
 
 def test_daily_limit_enforced(monkeypatch):
     import src.tools.handlers as handlers_mod
