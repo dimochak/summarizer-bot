@@ -71,7 +71,7 @@ def test_uk_duration(seconds, expected):
 
 # --- шаблони ---
 
-INTRO_TEMPLATES = ["speech.j2", "snoring.j2", "noise.j2", "too_long.j2", "limit.j2", "failed.j2"]
+INTRO_TEMPLATES = ["speech.j2", "snoring.j2", "too_long.j2", "limit.j2", "failed.j2"]
 
 
 @pytest.mark.parametrize("template", INTRO_TEMPLATES)
@@ -89,7 +89,7 @@ def test_phrase_is_random(template):
     assert len(phrases(template)) > 1
 
 
-@pytest.mark.parametrize("template", ["speech.j2", "snoring.j2", "noise.j2"])
+@pytest.mark.parametrize("template", ["speech.j2", "snoring.j2"])
 def test_forwarded_mocks_the_forwarder_with_own_phrases(template):
     """Переслане чуже голосове — окремий привід поглузувати, а не звичайна фраза."""
     assert phrases(template, forwarded=True).isdisjoint(phrases(template))
@@ -332,14 +332,15 @@ async def test_snoring_says_wake_up_without_transcript(flow):
     assert flow["stored"][0]["text"] == "[🎤 голосове: хропіння]"
 
 
-async def test_no_speech_gets_noise_reply(flow):
+async def test_no_speech_is_stored_silently(flow):
+    """Без слів бот не коментує, але голосове лишається в історії."""
     flow["analysis"] = VoiceAnalysis(kind="other")
     msg = FakeMessage()
 
     await reply_mod.handle_voice(msg)
 
-    assert msg.sent[0][0] in phrases("noise.j2", duration=12)
-    assert flow["stored"][0]["text"] == "[🎤 голосове без слів]"
+    assert msg.sent == []
+    assert flow["stored"] == [{"message_id": 7, "user_id": 1, "text": "[🎤 голосове без слів]"}]
 
 
 async def test_video_note_goes_to_gemini_as_mp4(flow):
