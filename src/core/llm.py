@@ -17,7 +17,7 @@ from langchain_openai import ChatOpenAI
 import src.tools.config as config
 
 Provider = Literal["openai", "gemini"]
-Purpose = Literal["chat", "decision", "summary", "traits", "agent", "voice"]
+Purpose = Literal["chat", "decision", "summary", "traits", "agent", "voice", "rules"]
 
 # Призначення, прив'язані до конкретного провайдера незалежно від налаштувань чату.
 # Traits історично працювали лише через OpenAI; перемикання на Gemini —
@@ -54,6 +54,8 @@ def resolve_model_name(provider: Provider, purpose: Purpose) -> str:
             return config.TRAITS_MODEL_NAME
         if purpose == "agent":
             return config.AGENT_OPENAI_MODEL_NAME or config.OPENAI_MODEL_NAME
+        if purpose == "rules":
+            return config.RULES_OPENAI_MODEL_NAME or config.OPENAI_MODEL_NAME
         return config.OPENAI_MODEL_NAME
 
     if purpose == "decision":
@@ -62,6 +64,8 @@ def resolve_model_name(provider: Provider, purpose: Purpose) -> str:
         return config.AGENT_GEMINI_MODEL_NAME or config.GEMINI_MODEL_NAME
     if purpose == "voice":
         return config.VOICE_GEMINI_MODEL_NAME or config.GEMINI_MODEL_NAME
+    if purpose == "rules":
+        return config.RULES_GEMINI_MODEL_NAME or config.GEMINI_MODEL_NAME
     return config.GEMINI_MODEL_NAME
 
 
@@ -83,10 +87,16 @@ def get_llm(
     if provider == "openai":
         if not config.OPENAI_API_KEY:
             raise RuntimeError(f"OPENAI_API_KEY не заданий, а purpose={purpose} потребує OpenAI")
+        extra = {}
+        if purpose == "rules" and config.RULES_REASONING_EFFORT:
+            # Без цього gpt-5.x міркує на «medium» — секунди на кожне
+            # повідомлення чату. Для «так/ні» досить мінімуму.
+            extra["reasoning_effort"] = config.RULES_REASONING_EFFORT
         return ChatOpenAI(
             model=model_name,
             api_key=config.OPENAI_API_KEY,
             use_responses_api=use_responses_api,
+            **extra,
         )
 
     if not config.GEMINI_API_KEY:

@@ -96,3 +96,21 @@ def test_explicit_provider_overrides_chat_routing():
 
     # Чат 222 налаштований на Gemini, але виклик не прив'язаний до чату.
     assert isinstance(llm_mod.get_llm(222, provider="openai"), ChatOpenAI)
+
+
+def test_rules_use_cheap_model_with_low_reasoning(monkeypatch):
+    monkeypatch.setattr(config, "RULES_OPENAI_MODEL_NAME", "nano-test")
+    monkeypatch.setattr(config, "RULES_REASONING_EFFORT", "low")
+    assert llm_mod.resolve_model_name("openai", "rules") == "nano-test"
+
+    llm = llm_mod.get_llm(purpose="rules", provider="openai")
+    assert llm.model_name == "nano-test"
+    assert llm.reasoning_effort == "low"
+
+    chat = llm_mod.get_llm(purpose="chat", provider="openai")
+    assert chat.reasoning_effort is None, "основну модель це не зачіпає"
+
+
+def test_rules_model_falls_back_to_main_when_unset(monkeypatch):
+    monkeypatch.setattr(config, "RULES_GEMINI_MODEL_NAME", "")
+    assert llm_mod.resolve_model_name("gemini", "rules") == "gemini-test"

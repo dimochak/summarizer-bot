@@ -33,6 +33,20 @@ describes what's on it, judges memes. The image goes both to the fact-gathering 
 stickers are not. Photo captions are now stored in history as `[🖼 фото] <caption>`,
 so they show up in summaries and the bot's context (`src/panbot/vision.py`).
 
+**Autonomous rules.** The creator can teach the bot when to step in on its own, right
+from the chat: `ботяндра, нове правило: троль Женю і Дашу, коли вони згадують про зайку`.
+The main model turns the text into a condition, the people whose messages trigger it
+(matched to user_ids among the chat's participants; an unknown name rejects the rule)
+and an action — a reply in the bot's voice or just an emoji reaction. `ботяндра, правила`
+lists them, `ботяндра, видали правило 3` removes one. Only the creator can manage rules.
+
+Every other message goes through a cheap ladder: no LLM at all unless some rule could
+apply (author matches, not on cooldown, under the daily limit); then a fast model
+(`gpt-5.4-nano`, reasoning `low`; `gemini-3.5-flash-lite` for Gemini chats) decides in
+~1–2 s whether a rule really fired; only then the regular bot replies. Each rule fires at
+most once an hour and 5 times a day; a per-chat ceiling caps cheap-model calls per day
+(`src/rules/`). Explicit calls never go through rules.
+
 **On-demand summaries.** In chat: "підсумуй останні 100 повідомлень",
 "що було за 5 годин", "що відбулось за 30 хв".
 
@@ -158,6 +172,14 @@ VOICE_CHAT_IDS=             # where to transcribe; empty — feature off
 VOICE_GEMINI_MODEL_NAME=    # empty — use GEMINI_MODEL_NAME
 VOICE_MAX_SECONDS=300       # longer ones are not transcribed
 VOICE_DAILY_LIMIT=5         # transcriptions per person per chat per day
+
+# Autonomous rules (set from the chat by the creator)
+RULES_OPENAI_MODEL_NAME=gpt-5.4-nano
+RULES_GEMINI_MODEL_NAME=gemini-3.5-flash-lite
+RULES_REASONING_EFFORT=low  # OpenAI only; empty — model default
+RULE_COOLDOWN_SECONDS=3600  # per rule
+RULE_DAILY_LIMIT=5          # fires per rule per day
+RULES_MAX_CHECKS_PER_DAY=2000  # cheap-model calls per chat per day, emergency ceiling
 
 # Database
 DB_RETENTION_DAYS=30        # old data is purged daily at 04:00

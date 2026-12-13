@@ -93,6 +93,28 @@ CREATE TABLE IF NOT EXISTS message_reactions (
     PRIMARY KEY (chat_id, message_id, actor_id, reaction)
 );
 
+CREATE TABLE IF NOT EXISTS bot_rules (
+    id BIGSERIAL PRIMARY KEY,
+    chat_id BIGINT NOT NULL,
+    created_by BIGINT,
+    created_utc BIGINT NOT NULL,
+    source_text TEXT NOT NULL,
+    condition TEXT NOT NULL,
+    action TEXT NOT NULL,
+    instruction TEXT NOT NULL DEFAULT '',
+    reaction TEXT,
+    user_ids BIGINT[] NOT NULL DEFAULT '{}',
+    target_names TEXT NOT NULL DEFAULT '',
+    cooldown_seconds INTEGER NOT NULL,
+    daily_limit INTEGER NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_fired_utc BIGINT NOT NULL DEFAULT 0,
+    fired_day TEXT NOT NULL DEFAULT '',
+    fired_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_bot_rules_chat ON bot_rules(chat_id) WHERE active;
+
 CREATE TABLE IF NOT EXISTS air_alert_state (
     region TEXT PRIMARY KEY,
     active BOOLEAN NOT NULL,
@@ -748,3 +770,102 @@ def cleanup_old_data(days: int):
         f"Deleted: {deleted_messages} messages, "
         f"{deleted_photos} photo messages, {deleted_limits} limit records."
     )
+
+# --- правила автономних реакцій ---
+
+_RULE_COLUMNS = """id, chat_id, condition, action, instruction, reaction, user_ids,
+                   target_names, cooldown_seconds, daily_limit, last_fired_utc,
+                   fired_day, fired_count"""
+
+
+def add_rule(
+    chat_id: int,
+    created_by: int,
+    created_utc: int,
+    source_text: str,
+    condition: str,
+    action: str,
+    instruction: str,
+    reaction: str | None,
+    user_ids: list[int],
+    target_names: str,
+    cooldown_seconds: int,
+    daily_limit: int,
+) -> int:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO bot_rules (chat_id, created_by, created_utc, source_text, condition,
+                                      action, instruction, reaction, user_ids, target_names,
+                                      cooldown_seconds, daily_limit)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+               RETURNING id""",
+            (chat_id, created_by, created_utc, source_text, condition, action, instruction,
+             reaction, user_ids, target_names, cooldown_seconds, daily_limit),
+        )
+        rule_id = cur.fetchone()["id"]
+        conn.commit()
+        return rule_id
+
+
+def get_active_rules(chat_id: int) -> list[dict]:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {_RULE_COLUMNS} FROM bot_rules WHERE chat_id=%s AND active ORDER BY id",
+            (chat_id,),
+        )
+        return list(cur.fetchall())
+
+
+def deactivate_rule(chat_id: int, rule_id: int) -> bool:
+    """М'яке видалення: рядок лишається, щоб було видно історію правил."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE bot_rules SET active=FALSE WHERE chat_id=%s AND id=%s AND active RETURNING id",
+            (chat_id, rule_id),
+        )
+        done = cur.fetchone() is not None
+        conn.commit()
+        return done
+
+
+def claim_rule_fire(rule_id: int, now_ts: int, day: str) -> bool:
+    """Атомарно займає спрацювання правила з урахуванням кулдауну й денного ліміту.
+
+    Як і claim_reaction: перевірка й запис одним UPDATE, тож два майже
+    одночасні повідомлення не дадуть двох відповідей.
+    """
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE bot_rules
+               SET last_fired_utc = %(now)s,
+                   fired_count = CASE WHEN fired_day = %(day)s THEN fired_count + 1 ELSE 1 END,
+                   fired_day = %(day)s
+               WHERE id = %(id)s
+                 AND active
+                 AND last_fired_utc <= %(now)s - cooldown_seconds
+                 AND (fired_day <> %(day)s OR fired_count < daily_limit)
+               RETURNING id""",
+            {"id": rule_id, "now": now_ts, "day": day},
+        )
+        claimed = cur.fetchone() is not None
+        conn.commit()
+        return claimed
+
+
+def list_chat_participants(chat_id: int, since_ts_utc: int, limit: int = 80) -> list[dict]:
+    """Активні учасники чату — щоб модель зіставила «Женю» з конкретним user_id."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT user_id,
+                      MAX(full_name) AS full_name,
+                      MAX(username)  AS username,
+                      COUNT(*)       AS messages_count
+               FROM messages
+               WHERE chat_id = %s AND ts_utc >= %s
+                 AND user_id IS NOT NULL AND user_id <> %s
+               GROUP BY user_id
+               ORDER BY messages_count DESC
+               LIMIT %s""",
+            (chat_id, since_ts_utc, config.BOT_USER_ID, limit),
+        )
+        return list(cur.fetchall())

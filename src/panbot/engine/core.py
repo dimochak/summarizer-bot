@@ -15,7 +15,7 @@ class PanBotEngine:
         if debug:
             set_debug(True)
 
-    async def generate_response(self, message, quoted_block: str, traits_block: str, user_name: str, user_message: str, custom_role: str = None, is_creator: bool = False, facts_block: str = "", image: Image | None = None):
+    async def generate_response(self, message, quoted_block: str, traits_block: str, user_name: str, user_message: str, custom_role: str = None, is_creator: bool = False, facts_block: str = "", image: Image | None = None, rule_block: str = ""):
         chat_id = message.chat.id
         reply_to_id = message.reply_to_message.message_id if message.reply_to_message else None
         llm = get_structured_llm(BotResponse, chat_id=chat_id, purpose="chat")
@@ -46,6 +46,7 @@ class PanBotEngine:
             "capabilities": describe_capabilities(chat_id),
             "has_image": image is not None,
             "image_from_reply": bool(image and image.from_reply),
+            "rule_block": rule_block,
         }
         
         log.info(

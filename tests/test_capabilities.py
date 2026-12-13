@@ -51,7 +51,7 @@ def _render(**overrides):
     values = {"quoted_block": "", "traits_block": "", "custom_role": "", "is_creator": False,
               "facts_block": "", "capabilities": "- вмію щось", "history": [],
               "user_name": "Микола", "user_message": "привіт",
-              "has_image": False, "image_from_reply": False, **overrides}
+              "has_image": False, "image_from_reply": False, "rule_block": "", **overrides}
     return get_chat_prompt().format_messages(**values)
 
 
