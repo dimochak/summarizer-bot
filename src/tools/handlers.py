@@ -42,6 +42,7 @@ from src.rules.matcher import schedule_rules
 from src.save.handler import SAVE_PATTERN
 from src.voice.reply import schedule_voice
 from src.summarizer.summarizer import summarize_day
+from src.tools.scheduler import last_digest_bounds
 from src.tools.utils import utc_ts, message_link
 
 INITIAL_PLACEHOLDERS = [
@@ -545,6 +546,39 @@ async def cmd_chatid(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_summary_now(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    now_local = datetime.now(tz=config.KYIV)
+    start_local = datetime.combine(
+        now_local.date(), dtime.min, tzinfo=config.KYIV
+    )  # сьогодні від 00:00
+    await _summary_command(
+        update, context, "summary_now", start_local, now_local,
+        empty_text="<b>#Підсумки_дня — сьогодні</b>\n\nПоки що немає даних або нічого не згрупувалося.",
+    )
+
+
+async def cmd_summary_last_day(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Підсумок дня з останнього щоденного поста — на цю команду веде підказка в ньому.
+
+    /summary_now після півночі підсумовує вже новий день, тож для поста не підходить.
+    """
+    start_local, end_local = last_digest_bounds(datetime.now(tz=config.KYIV))
+    await _summary_command(
+        update, context, "summary_last_day", start_local, end_local,
+        empty_text=(
+            f"<b>#Підсумки_дня — {start_local:%d.%m.%Y}</b>\n\n"
+            "За цей день немає даних або нічого не згрупувалося."
+        ),
+    )
+
+
+async def _summary_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    command: str,
+    start_local: datetime,
+    end_local: datetime,
+    empty_text: str,
+):
     chat = update.effective_chat
 
     # Check if this chat is allowed (either Gemini or OpenAI)
@@ -568,7 +602,7 @@ async def cmd_summary_now(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
         except ValueError:
             await update.effective_message.reply_text(
-                "❌ Невірний формат. Використовуйте: /summary_now [0-9]\n"
+                f"❌ Невірний формат. Використовуйте: /{command} [0-9]\n"
                 "0 = дружелюбний стиль, 9 = максимально токсичний стиль."
             )
             return
@@ -577,7 +611,7 @@ async def cmd_summary_now(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if toxicity_level <= 2:
         placeholder_messages = [
             "⏳ Хвилинку, аналізую ваші повідомлення...",
-            "🤔 Зараз подивлюся, що цікавого було сьогодні в чаті.",
+            "🤔 Зараз подивлюся, що цікавого було в чаті.",
             "📝 Готую підсумок дня для вас!",
         ]
     elif toxicity_level <= 5:
@@ -595,15 +629,13 @@ async def cmd_summary_now(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     # Perform the long-running summary generation
-    now_local = datetime.now(tz=config.KYIV)
-    start_local = datetime.combine(
-        now_local.date(), dtime.min, tzinfo=config.KYIV
-    )  # сьогодні від 00:00
-    text = await summarize_day(chat, start_local, now_local, context, toxicity_level)
+    text = await summarize_day(
+        chat, start_local, end_local, context, toxicity_level, command=command
+    )
 
     # Prepare the final text
     if not text:
-        text = "<b>#Підсумки_дня — сьогодні</b>\n\nПоки що немає даних або нічого не згрупувалося."
+        text = empty_text
 
     # Edit the placeholder message with the final summary
     await placeholder_message.edit_text(

@@ -126,7 +126,10 @@ async def test_daily_post_is_only_top_by_reactions(monkeypatch):
     text = bot.sent[0]["text"]
     assert text.startswith("<b>#Підсумки_дня — 22.11.2026</b>")
     assert "🔥 Топ-1 за реакціями" in text
-    assert "/summary_now" in text, "підказка, де взяти повний підсумок"
+    # О 23:59 «сьогодні» для /summary_now за хвилину стане новим днем,
+    # тож підказка веде на команду, яка підсумовує саме день поста.
+    assert "/summary_last_day" in text, "підказка, де взяти повний підсумок"
+    assert "/summary_now" not in text
     assert windows == [(int(DAY_START.timestamp()), int(DAY_END.timestamp()))]
 
 
@@ -144,3 +147,25 @@ async def test_daily_post_skipped_without_reactions(monkeypatch):
 def test_daily_job_no_longer_generates_llm_summary():
     """Текстовий підсумок — лише за /summary_now; щоденний джоб модель не кличе."""
     assert not hasattr(scheduler, "summarize_day")
+
+
+# --- /summary_last_day: день останнього щоденного поста ---
+
+@pytest.mark.parametrize("now, day", [
+    (datetime(2026, 11, 23, 0, 5, tzinfo=KYIV), 22),     # одразу після півночі — вчора
+    (datetime(2026, 11, 23, 15, 0, tzinfo=KYIV), 22),
+    (datetime(2026, 11, 22, 23, 58, tzinfo=KYIV), 21),   # поста за сьогодні ще не було
+    (datetime(2026, 11, 22, 23, 59, tzinfo=KYIV), 22),   # пост щойно вийшов
+    (datetime(2026, 11, 22, 21, 59, tzinfo=ZoneInfo("UTC")), 22),  # 23:59 за Києвом
+])
+def test_last_digest_bounds(now, day):
+    start, end = scheduler.last_digest_bounds(now)
+    assert start == datetime(2026, 11, day, 0, 0, tzinfo=KYIV)
+    assert end == datetime(2026, 11, day + 1, 0, 0, tzinfo=KYIV)
+
+
+def test_last_digest_bounds_across_dst():
+    """29.03.2026 — перехід на літній час, у дні 23 години."""
+    start, end = scheduler.last_digest_bounds(datetime(2026, 3, 30, 0, 30, tzinfo=KYIV))
+    assert start == datetime(2026, 3, 29, 0, 0, tzinfo=KYIV)
+    assert end == datetime(2026, 3, 30, 0, 0, tzinfo=KYIV)
