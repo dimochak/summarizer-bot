@@ -38,7 +38,7 @@ def test_full_block():
     text = format_day_stats(CHAT, _stats())
     assert text.startswith("<b>📊 Цифри дня</b>\n💬 944 повідомлення від 40 людей (−17% до тижня)")
     assert '🔥 Пік: <a href="https://t.me/c/1234567890/501">18:10</a> — 43 за 10 хв' in text
-    assert "🗣 Балакун і Лев Толстой: Петро — 101 повідомлення, 12.3k символів" in text
+    assert "🗣 Балакун і Франко: Петро — 101 повідомлення, 12.3k символів" in text
     assert "📜" not in text, "одна людина — один рядок"
     assert "❤️ Улюбленець публіки: Оля — 192 реакції" in text
     assert "💎 Якість, а не кількість: Іван — 5.3 реакції на пост" in text
@@ -104,7 +104,7 @@ def test_no_bot_line_without_calls():
 def test_talker_and_writer_differ():
     text = format_day_stats(CHAT, _stats(writer={"user_id": 2, "chars": 900}))
     assert "🗣 Балакун: Петро — 101 повідомлення" in text
-    assert "📜 Лев Толстой: Оля — 900 символів" in text
+    assert "📜 Іван Франко дня: Оля — 900 символів" in text
 
 
 def test_dispute_without_meaningful_preview_is_just_a_link():

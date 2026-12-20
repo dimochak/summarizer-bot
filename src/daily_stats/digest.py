@@ -58,12 +58,12 @@ def format_day_stats(chat, st: DayStats) -> str:
         msgs = _n(st.talker["n"], "повідомлення", "повідомлення", "повідомлень")
         if writer and st.writer["user_id"] == st.talker["user_id"]:
             # Найчастіше це одна людина — тоді один рядок замість двох.
-            lines.append(f"🗣 Балакун і Лев Толстой: {talker} — {msgs}, {_thousands(st.writer['chars'])} символів")
+            lines.append(f"🗣 Балакун і Франко: {talker} — {msgs}, {_thousands(st.writer['chars'])} символів")
             writer = None
         else:
             lines.append(f"🗣 Балакун: {talker} — {msgs}")
     if writer:
-        lines.append(f"📜 Лев Толстой: {writer} — {_thousands(st.writer['chars'])} символів")
+        lines.append(f"📜 Іван Франко дня: {writer} — {_thousands(st.writer['chars'])} символів")
 
     if st.favorite and (name := who(st.favorite["user_id"])):
         lines.append(f"❤️ Улюбленець публіки: {name} — {_n(st.favorite['got'], 'реакція', 'реакції', 'реакцій')}")
