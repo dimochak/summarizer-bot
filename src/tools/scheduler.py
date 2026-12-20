@@ -1,4 +1,4 @@
-from datetime import datetime, time as dtime, timezone
+from datetime import datetime, time as dtime, timedelta, timezone
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes, Application
 
@@ -11,6 +11,22 @@ from src.traits.compose_traits import refresh_stale_user_traits
 
 TELEGRAM_MESSAGE_LIMIT = 4096
 
+# Час щоденного поста за Києвом.
+DAILY_POST_TIME = dtime(23, 59)
+
+
+def last_digest_bounds(now_local: datetime) -> tuple[datetime, datetime]:
+    """Межі дня, про який був останній щоденний пост.
+
+    Пост виходить о 23:59 про поточний день, тож до 23:59 це вчора, а з 23:59
+    до півночі вже сьогодні. Без цього /summary_last_day, натиснутий одразу
+    після поста, віддав би позавчорашній день.
+    """
+    now_local = now_local.astimezone(config.KYIV)
+    if now_local.time() < DAILY_POST_TIME:
+        now_local -= timedelta(days=1)
+    return local_midnight_bounds(now_local)
+
 
 async def send_daily_summary_to_chat(app: Application,
                                      chat_id: int,
@@ -19,7 +35,7 @@ async def send_daily_summary_to_chat(app: Application,
     """Щоденний пост: «Цифри дня» і топ постів за реакціями.
 
     Текстовий підсумок тем від моделі тут більше не генеруємо: хто хоче
-    його, кличе /summary_now (і там цифр дня немає — лише в цьому пості).
+    його, кличе /summary_last_day (і там цифр дня немає — лише в цьому пості).
     """
     try:
         chat = await app.bot.get_chat(chat_id)
@@ -52,7 +68,7 @@ async def send_daily_summary_to_chat(app: Application,
         return (
             f"<b>#Підсумки_дня — {start_local.date():%d.%m.%Y}</b>\n\n"
             + "\n\n".join(parts) + "\n\n"
-            "<i>Повний підсумок дня — /summary_now</i>"
+            "<i>Повний підсумок дня — /summary_last_day</i>"
         )
 
     text = compose(blocks)
@@ -102,15 +118,12 @@ async def refresh_traits_job(context: ContextTypes.DEFAULT_TYPE):
 
 
 def schedule_daily(app: Application):
-    hour = 23
-    minute = 59
     app.job_queue.run_daily(
         send_all_summaries_job,
-        time=dtime(hour, minute,
-                   tzinfo=config.KYIV),
+        time=DAILY_POST_TIME.replace(tzinfo=config.KYIV),
         name="daily_summary_all",
     )
-    config.log.info(f"Daily job scheduled for {hour}:{minute}, {config.TZ}")
+    config.log.info(f"Daily job scheduled for {DAILY_POST_TIME:%H:%M}, {config.TZ}")
 
     # Schedule database cleanup at 04:00 AM Kyiv time
     cleanup_hour = 4

@@ -9,8 +9,8 @@ the provider is configured per chat.
 ## Features
 
 **Daily post.** At 23:59 (Europe/Kyiv) it posts **#Підсумки_дня**: the day's numbers
-("Цифри дня") followed by the top posts by reactions (see below). If there is nothing to
-show, nothing is posted.
+("Цифри дня") followed by the top posts by reactions (see below), and a pointer to `/summary_last_day`
+for the full summary of that day. If there is nothing to show, nothing is posted.
 
 **Цифри дня.** Plain SQL, no model calls, ~0.3 s per chat: message count vs the previous
 week's average (and a 30-day record, once there are 14 days of history), the busiest
@@ -20,10 +20,12 @@ got replies from the most people, the pair who replied to each other most, the l
 reply tree of the day, reposted pictures ("баяни"), and how often the bot was called and
 rules fired. Bots, anonymous admins and channel posts are never nominated; names are
 plain text, not @mentions, so nobody gets pinged. Quiet days (<30 messages) get no block.
-Only in the daily post — `/summary_now` doesn't show it (`src/daily_stats/`).
+Only in the daily post — `/summary_now` and `/summary_last_day` don't show it (`src/daily_stats/`).
 
 **Topic summary on demand.** `/summary_now` posts the topics discussed today, each
 linking to the topic's first message and to its initiator, followed by the top posts.
+`/summary_last_day` does the same for the day of the latest daily post: yesterday, or
+today between 23:59 and midnight, so tapping it right under the post works.
 Tone is controlled by a toxicity level of 0–9 (`/summary_now 3`). If the model's safety
 filter blocks the request, the bot automatically retries at a lower level, down to 0.
 
@@ -116,6 +118,7 @@ feed into the bot's replies. Refreshed automatically every 30 days.
 | Command | Description |
 |---|---|
 | `/summary_now [0-9]` | Summary for today; the argument sets the toxicity level (defaults to 9) |
+| `/summary_last_day [0-9]` | Summary for the day of the latest daily post (yesterday until 23:59) |
 | `/chatid` | Shows the chat_id and which services are enabled for this chat |
 | `/enable_summaries` | Enables automatic daily summaries |
 | `/disable_summaries` | Disables them |

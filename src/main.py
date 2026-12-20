@@ -19,6 +19,7 @@ from src.tools.handlers import (
     on_voice,
     cmd_chatid,
     cmd_summary_now,
+    cmd_summary_last_day,
     cmd_enable_summaries,
     cmd_disable_summaries,
     cmd_status_summaries,
@@ -101,6 +102,7 @@ def main():
     app.add_handler(CommandHandler("chatid", cmd_chatid))
 
     app.add_handler(CommandHandler("summary_now", cmd_summary_now))
+    app.add_handler(CommandHandler("summary_last_day", cmd_summary_last_day))
     app.add_handler(CommandHandler("enable_summaries", cmd_enable_summaries))
     app.add_handler(CommandHandler("disable_summaries", cmd_disable_summaries))
     app.add_handler(CommandHandler("status_summaries", cmd_status_summaries))
