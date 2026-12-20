@@ -15,24 +15,27 @@ class PanBotEngine:
         if debug:
             set_debug(True)
 
-    async def generate_response(self, message, quoted_block: str, traits_block: str, user_name: str, user_message: str, custom_role: str = None, is_creator: bool = False, facts_block: str = "", image: Image | None = None, rule_block: str = ""):
-        chat_id = message.chat.id
-        reply_to_id = message.reply_to_message.message_id if message.reply_to_message else None
-        llm = get_structured_llm(BotResponse, chat_id=chat_id, purpose="chat")
-
+    async def load_history(self, message) -> list:
+        """Історія розмови для цього повідомлення: ланцюжок реплаїв або фон чату."""
         # Історію підставляємо самі, без RunnableWithMessageHistory. Той шар
         # існував лише заради цієї підстановки: зворотний бік — дозапис
         # відповіді в історію — у нас порожній, бо історія щоразу
-        # перезбирається з БД. Натомість він на КОЖНІЙ відповіді кидав
-        # ValueError у логи, намагаючись перетворити BotResponse на повідомлення.
+        # перезбирається з БД.
         history = ChatContextHistory(
-            chat_id=chat_id,
+            chat_id=message.chat.id,
             current_message_id=message.message_id,
-            reply_to_id=reply_to_id,
+            reply_to_id=message.reply_to_message.message_id if message.reply_to_message else None,
         )
         # .messages — синхронна property, що ходить у БД: у потік її, щоб не
-        # блокувати event loop (раніше це робив за нас LangChain).
-        history_messages = await db_call(lambda: history.messages)
+        # блокувати event loop.
+        return await db_call(lambda: history.messages)
+
+    async def generate_response(self, message, quoted_block: str, traits_block: str, user_name: str, user_message: str, custom_role: str = None, is_creator: bool = False, facts_block: str = "", image: Image | None = None, rule_block: str = "", history: list | None = None):
+        chat_id = message.chat.id
+        llm = get_structured_llm(BotResponse, chat_id=chat_id, purpose="chat")
+
+        # Обробник будує історію заздалегідь, щоб віддати її й агенту фактів.
+        history_messages = history if history is not None else await self.load_history(message)
 
         input_data = {
             "history": history_messages,

@@ -188,7 +188,7 @@ async def test_image_goes_to_agent_and_reply(monkeypatch):
     async def fake_fetch(message):
         return image
 
-    async def fake_facts(chat_id, user_message, image=None):
+    async def fake_facts(chat_id, user_message, image=None, context=""):
         calls["facts"] = (user_message, image)
         return ""
 

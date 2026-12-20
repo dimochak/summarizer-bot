@@ -169,3 +169,98 @@ def test_text_extracted_from_content_blocks():
     # без .text взагалі — падати не має
     assert "перший" in graph_mod._extract_text(blocks)
     assert "другий" in graph_mod._extract_text(blocks)
+
+
+# --- контекст розмови для агента ---
+
+def test_context_keeps_last_messages_and_marks_the_bot():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    history = [HumanMessage(content=f"Оля: старе {i}") for i in range(20)] + [
+        HumanMessage(content="Петро: порадь лазерний далекомір"),
+        AIMessage(content="Бери Leica Disto D2"),
+    ]
+    context = graph_mod.format_context(history)
+    lines = context.split("\n")
+    assert len(lines) == graph_mod.CONTEXT_MESSAGES
+    assert lines[-2:] == ["Петро: порадь лазерний далекомір", "Ботяндра: Бери Leica Disto D2"]
+    assert "старе 0" not in context
+
+
+def test_long_messages_are_trimmed():
+    from langchain_core.messages import HumanMessage
+
+    context = graph_mod.format_context([HumanMessage(content="Оля: " + "а" * 5000)])
+    assert len(context) <= graph_mod.CONTEXT_CHARS + 1
+
+
+async def test_agent_sees_context_and_current_message_separately(fake_agent):
+    """Без контексту «скільки лейка коштує» агент шукав ціни садових лійок."""
+    agent = fake_agent("NONE")
+    seen = {}
+    original = agent.ainvoke
+
+    async def spy(state, config=None):
+        seen["content"] = state["messages"][0].content
+        return await original(state, config)
+
+    agent.ainvoke = spy
+    await graph_mod.gather_facts(1, "скільки лейка коштує?", context="Ботяндра: Бери Leica Disto D2")
+    assert seen["content"].startswith("КОНТЕКСТ РОЗМОВИ")
+    assert "Ботяндра: Бери Leica Disto D2" in seen["content"]
+    assert seen["content"].endswith("ПОТОЧНЕ ПОВІДОМЛЕННЯ:\nскільки лейка коштує?")
+
+
+async def test_without_context_agent_gets_bare_message(fake_agent):
+    agent = fake_agent("NONE")
+    seen = {}
+    original = agent.ainvoke
+
+    async def spy(state, config=None):
+        seen["content"] = state["messages"][0].content
+        return await original(state, config)
+
+    agent.ainvoke = spy
+    await graph_mod.gather_facts(1, "яка погода?")
+    assert seen["content"] == "яка погода?"
+
+
+async def test_one_history_feeds_both_agent_and_reply(monkeypatch):
+    """Історію будуємо раз і віддаємо обом етапам."""
+    from langchain_core.messages import AIMessage
+    import src.tools.handlers as handlers_mod
+    import src.panbot.helpers as helpers_mod
+    from src.panbot.engine.core import PanBotEngine
+
+    history = [AIMessage(content="Бери Leica Disto D2")]
+    loads, seen = [], {}
+
+    async def fake_load(self, message):
+        loads.append(message.message_id)
+        return history
+
+    async def fake_facts(chat_id, user_message, image=None, context=""):
+        seen["context"] = context
+        return ""
+
+    async def fake_gen(self, **kwargs):
+        seen["history"] = kwargs["history"]
+        return "ок"
+
+    monkeypatch.setattr(PanBotEngine, "load_history", fake_load)
+    monkeypatch.setattr(PanBotEngine, "generate_response", fake_gen)
+    monkeypatch.setattr(handlers_mod, "gather_facts", fake_facts)
+    monkeypatch.setattr(config, "AGENT_CHAT_IDS", {1})
+    monkeypatch.setattr(handlers_mod, "get_panbot_usage", lambda u, c, d: 0)
+    monkeypatch.setattr(handlers_mod, "increment_panbot_usage", lambda u, c, d: 1)
+    monkeypatch.setattr(handlers_mod, "get_custom_role", lambda c: None)
+    monkeypatch.setattr(helpers_mod, "get_user_traits", lambda u: {})
+
+    from tests.test_panbot import FakeMessage
+
+    await handlers_mod.get_panbot_response(
+        FakeMessage("скільки лейка коштує?", user_id=5, message_id=3, reply_to_message_id=2)
+    )
+    assert loads == [3]
+    assert seen["context"] == "Ботяндра: Бери Leica Disto D2"
+    assert seen["history"] is history

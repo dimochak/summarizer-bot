@@ -22,7 +22,7 @@ from src.tools.db import (
     get_custom_role,
     set_custom_role
 )
-from src.agent.graph import gather_facts
+from src.agent.graph import format_context, gather_facts
 from src.panbot.engine.core import PanBotEngine
 from src.panbot.engine.summary import SummaryEngine
 from src.panbot.helpers import (
@@ -228,10 +228,17 @@ async def get_panbot_response(message: Message) -> str:
         # Етап 2 (нижче) надає їм голос. Розділення тримає сарказм живим:
         # у tool-calling циклі фінальний текст моделі дрейфує в бік
         # нейтрального асистента.
+        # Одна історія на обидва етапи. Агент без неї не розумів посилань:
+        # на «скільки лейка коштує» у відповідь на пораду Leica Disto D2 він
+        # шукав ціни садових лійок.
+        history = await panbot_engine.load_history(message)
+
         facts_block = ""
         if chat_id in config.AGENT_CHAT_IDS:
             try:
-                facts_block = await gather_facts(chat_id, user_message, image=image)
+                facts_block = await gather_facts(
+                    chat_id, user_message, image=image, context=format_context(history)
+                )
             except Exception as e:
                 # Агент — доповнення, а не умова відповіді: без фактів бот
                 # просто відповість як раніше.
@@ -249,6 +256,7 @@ async def get_panbot_response(message: Message) -> str:
                 is_creator=is_creator,
                 facts_block=facts_block,
                 image=image,
+                history=history,
             )
         except Exception as e:
             config.log.exception("Error generating response: %s", e)

@@ -73,7 +73,19 @@ FACTS_SYSTEM_PROMPT = """Ти — допоміжний модуль бота в 
 Твоя єдина задача — зʼясувати факти, потрібні для відповіді на повідомлення
 користувача.
 
-Ти НЕ бачиш попередньої переписки — лише поточне повідомлення. Тому:
+Тобі дають кілька останніх повідомлень розмови як КОНТЕКСТ і окремо — ПОТОЧНЕ
+повідомлення, на яке треба відповісти. Контекст — лише щоб зрозуміти, про що
+мова; відповідати на старі репліки не треба.
+- Розвʼязуй посилання через контекст: «а скільки вона коштує», «ця модель»,
+  «те, що ти порадив» — це про предмет із попередніх повідомлень. Особливо
+  уважно з відповідями самого Ботяндри: якщо він щойно назвав модель чи
+  товар, наступне питання майже напевно про неї.
+- Пошукові запити роби самодостатніми, з повною назвою з контексту: якщо
+  щойно радили модель X, то «а скільки вона в нас коштує» — це пошук «ціна
+  <повна назва X> в Україні», а не короткого слова з питання. Слово з
+  кількома значеннями (як «яблуко» — фрукт чи Apple) тлумач так, як його
+  вжито в розмові.
+Крім того:
 - Імена, які згадують у повідомленні, — це майже завжди учасники ЦЬОГО чату,
   а не публічні особи. Про них шукай у чаті (describe_participant,
   search_chat_history), а НЕ в інтернеті.
@@ -118,7 +130,40 @@ FACTS_SYSTEM_PROMPT = """Ти — допоміжний модуль бота в 
 NO_FACTS_MARKER = "NONE"
 
 
-async def gather_facts(chat_id: int, user_message: str, image: Image | None = None) -> str:
+CONTEXT_MESSAGES = 8
+CONTEXT_CHARS = 600
+
+
+def format_context(history: list) -> str:
+    """Останні репліки історії у вигляді тексту для агента.
+
+    Повна історія — до 20k токенів, і агенту вона не потрібна: щоб зрозуміти,
+    про що «а скільки вона коштує», досить кількох останніх повідомлень.
+    """
+    lines = []
+    for message in history[-CONTEXT_MESSAGES:]:
+        text = message.content if isinstance(message.content, str) else ""
+        if not text:
+            continue
+        if len(text) > CONTEXT_CHARS:
+            text = text[:CONTEXT_CHARS] + "…"
+        # Репліки людей уже мають вигляд «Імʼя: текст», а бота — ні.
+        lines.append(text if message.type == "human" else f"Ботяндра: {text}")
+    return "\n".join(lines)
+
+
+def _agent_input(user_message: str, context: str) -> str:
+    if not context:
+        return user_message
+    return (
+        f"КОНТЕКСТ РОЗМОВИ (попередні повідомлення):\n{context}\n\n"
+        f"ПОТОЧНЕ ПОВІДОМЛЕННЯ:\n{user_message}"
+    )
+
+
+async def gather_facts(
+    chat_id: int, user_message: str, image: Image | None = None, context: str = ""
+) -> str:
     """Повертає конспект фактів або порожній рядок, якщо інструменти не потрібні.
 
     Картинку агент теж бачить: «що це за машина і скільки вона коштує» без
@@ -141,7 +186,7 @@ async def gather_facts(chat_id: int, user_message: str, image: Image | None = No
     )
 
     result = await agent.ainvoke(
-        {"messages": [HumanMessage(content=with_image(user_message, image))]},
+        {"messages": [HumanMessage(content=with_image(_agent_input(user_message, context), image))]},
         config={"recursion_limit": config.AGENT_MAX_STEPS * 2},
     )
 
