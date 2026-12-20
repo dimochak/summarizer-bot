@@ -111,8 +111,16 @@ DAY_START = datetime(2026, 11, 22, 0, 0, tzinfo=KYIV)
 DAY_END = datetime(2026, 11, 23, 0, 0, tzinfo=KYIV)
 
 
+@pytest.fixture
+def no_day_stats(monkeypatch):
+    async def empty(chat, start_ts, end_ts, day):
+        return ""
+
+    monkeypatch.setattr(scheduler, "day_stats_block", empty)
+
+
 @pytest.mark.asyncio
-async def test_daily_post_is_only_top_by_reactions(monkeypatch):
+async def test_daily_post_is_only_top_by_reactions(monkeypatch, no_day_stats):
     windows = []
 
     async def block(chat, start_ts, end_ts):
@@ -131,7 +139,7 @@ async def test_daily_post_is_only_top_by_reactions(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_daily_post_skipped_without_reactions(monkeypatch):
+async def test_daily_post_skipped_without_reactions(monkeypatch, no_day_stats):
     async def empty(chat, start_ts, end_ts):
         return ""
 
@@ -144,3 +152,71 @@ async def test_daily_post_skipped_without_reactions(monkeypatch):
 def test_daily_job_no_longer_generates_llm_summary():
     """Текстовий підсумок — лише за /summary_now; щоденний джоб модель не кличе."""
     assert not hasattr(scheduler, "summarize_day")
+
+
+# --- цифри дня ---
+
+TOP = "<b>🔥 Топ-1 за реакціями</b>\n1. посилання — 👍 3 — Петро"
+STATS = "<b>📊 Цифри дня</b>\n💬 120 повідомлень від 9 людей"
+
+
+def _patch_blocks(monkeypatch, stats, top):
+    seen = {}
+
+    async def stats_block(chat, start_ts, end_ts, day):
+        seen["day"] = day
+        if isinstance(stats, Exception):
+            raise stats
+        return stats
+
+    async def top_block(chat, start_ts, end_ts):
+        return top
+
+    monkeypatch.setattr(scheduler, "day_stats_block", stats_block)
+    monkeypatch.setattr(scheduler, "top_posts_block", top_block)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_daily_post_has_stats_above_top(monkeypatch):
+    seen = _patch_blocks(monkeypatch, STATS, TOP)
+    bot = _Bot()
+    await scheduler.send_daily_summary_to_chat(type("App", (), {"bot": bot})(), -100, DAY_START, DAY_END)
+
+    text = bot.sent[0]["text"]
+    assert text.index("📊 Цифри дня") < text.index("🔥 Топ-1")
+    assert seen["day"] == "2026-11-22", "дата в Києві — для лімітів ботяндри й правил"
+
+
+@pytest.mark.asyncio
+async def test_stats_alone_are_posted_on_a_day_without_reactions(monkeypatch):
+    _patch_blocks(monkeypatch, STATS, "")
+    bot = _Bot()
+    await scheduler.send_daily_summary_to_chat(type("App", (), {"bot": bot})(), -100, DAY_START, DAY_END)
+    assert "📊 Цифри дня" in bot.sent[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_stats_failure_keeps_the_top(monkeypatch):
+    _patch_blocks(monkeypatch, RuntimeError("БД лягла"), TOP)
+    bot = _Bot()
+    await scheduler.send_daily_summary_to_chat(type("App", (), {"bot": bot})(), -100, DAY_START, DAY_END)
+    text = bot.sent[0]["text"]
+    assert "🔥 Топ-1" in text and "Цифри дня" not in text
+
+
+@pytest.mark.asyncio
+async def test_too_long_post_drops_stats_not_top(monkeypatch):
+    _patch_blocks(monkeypatch, "📊 " + "а" * 5000, TOP)
+    bot = _Bot()
+    await scheduler.send_daily_summary_to_chat(type("App", (), {"bot": bot})(), -100, DAY_START, DAY_END)
+    text = bot.sent[0]["text"]
+    assert "🔥 Топ-1" in text and "📊" not in text
+
+
+def test_summary_now_has_no_day_stats():
+    """Цифри дня — лише в щоденному пості, /summary_now їх не показує."""
+    import inspect
+    import src.summarizer.summarizer as summarizer_mod
+
+    assert "day_stats" not in inspect.getsource(summarizer_mod)

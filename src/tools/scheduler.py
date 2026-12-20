@@ -5,19 +5,21 @@ from telegram.ext import ContextTypes, Application
 import src.tools.config as config
 from src.tools.db import db_call, get_enabled_chat_ids, cleanup_old_data
 from src.tools.utils import local_midnight_bounds, utc_ts
+from src.daily_stats.digest import day_stats_block
 from src.top_posts.digest import top_posts_block
 from src.traits.compose_traits import refresh_stale_user_traits
+
+TELEGRAM_MESSAGE_LIMIT = 4096
 
 
 async def send_daily_summary_to_chat(app: Application,
                                      chat_id: int,
                                      start_local: datetime,
                                      end_local: datetime):
-    """Щоденний пост — лише топ постів за реакціями.
+    """Щоденний пост: «Цифри дня» і топ постів за реакціями.
 
     Текстовий підсумок тем від моделі тут більше не генеруємо: хто хоче
-    його, кличе /summary_now. Так щоденний пост короткий, а модель не
-    витрачається на підсумок, який читають не всі.
+    його, кличе /summary_now (і там цифр дня немає — лише в цьому пості).
     """
     try:
         chat = await app.bot.get_chat(chat_id)
@@ -25,22 +27,38 @@ async def send_daily_summary_to_chat(app: Application,
         config.log.exception("Cannot get chat %s: %s", chat_id, e)
         return
 
-    block = await top_posts_block(
-        chat,
-        utc_ts(start_local.astimezone(timezone.utc)),
-        utc_ts(end_local.astimezone(timezone.utc)),
-    )
-    if not block:
-        # Без реакцій постити нічого: «сьогодні ніхто нічого не лайкнув»
-        # щовечора — це шум.
-        config.log.info(f"Daily top: у чаті {chat_id} за день реакцій немає, пост пропущено")
+    start_ts = utc_ts(start_local.astimezone(timezone.utc))
+    end_ts = utc_ts(end_local.astimezone(timezone.utc))
+
+    # Блоки незалежні: збій одного не має забирати інший.
+    try:
+        stats = await day_stats_block(chat, start_ts, end_ts, start_local.date().isoformat())
+    except Exception as e:
+        config.log.exception(f"Day stats failed for chat {chat_id}: {e}")
+        stats = ""
+    try:
+        top = await top_posts_block(chat, start_ts, end_ts)
+    except Exception as e:
+        config.log.exception(f"Top posts failed for chat {chat_id}: {e}")
+        top = ""
+
+    blocks = [b for b in (stats, top) if b]
+    if not blocks:
+        # Тихий день без реакцій: «сьогодні нічого не було» щовечора — шум.
+        config.log.info(f"Daily post: у чаті {chat_id} за день нема що показати, пост пропущено")
         return
 
-    text = (
-        f"<b>#Підсумки_дня — {start_local.date():%d.%m.%Y}</b>\n\n"
-        f"{block}\n\n"
-        "<i>Повний підсумок дня — /summary_now</i>"
-    )
+    def compose(parts):
+        return (
+            f"<b>#Підсумки_дня — {start_local.date():%d.%m.%Y}</b>\n\n"
+            + "\n\n".join(parts) + "\n\n"
+            "<i>Повний підсумок дня — /summary_now</i>"
+        )
+
+    text = compose(blocks)
+    if len(text) > TELEGRAM_MESSAGE_LIMIT and top:
+        config.log.warning(f"Daily post: у чаті {chat_id} задовгий, цифри дня пропущено")
+        text = compose([top])
     await app.bot.send_message(
         chat_id=chat.id,
         text=text,
