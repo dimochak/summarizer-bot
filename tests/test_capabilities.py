@@ -36,7 +36,8 @@ def test_chat_specific_features_appear_when_enabled(bare_chat, monkeypatch):
     monkeypatch.setattr(caps, "resolve_provider", lambda chat_id, purpose: "openai")
 
     text = caps.describe_capabilities(CHAT)
-    for present in ("Погода", "інтернеті", "голосові", "тривоги (м. Київ)", "/summary_now"):
+    for present in ("Погода", "інтернеті", "голосові", "тривоги (м. Київ)", "/summary_now",
+                    "/summary_last_day"):
         assert present in text
 
 

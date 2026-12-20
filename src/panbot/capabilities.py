@@ -39,7 +39,8 @@ def describe_capabilities(chat_id: int) -> str:
     if chat_id in config.ALLOWED_CHAT_IDS:
         lines.append(
             "Щовечора о 23:59 — топ-5 постів дня за реакціями. Команда /summary_now — "
-            "підсумок тем за сьогодні разом із цим топом."
+            "підсумок тем за сьогодні разом із цим топом, /summary_last_day — те саме "
+            "за минулий день."
         )
 
     lines.append(

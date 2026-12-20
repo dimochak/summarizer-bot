@@ -9,10 +9,13 @@ the provider is configured per chat.
 ## Features
 
 **Daily post.** At 23:59 (Europe/Kyiv) it posts **#Підсумки_дня** with only the day's
-top posts by reactions (see below). If nobody reacted to anything, nothing is posted.
+top posts by reactions (see below) and a pointer to `/summary_last_day` for the full
+summary of that day. If nobody reacted to anything, nothing is posted.
 
 **Topic summary on demand.** `/summary_now` posts the topics discussed today, each
 linking to the topic's first message and to its initiator, followed by the top posts.
+`/summary_last_day` does the same for the day of the latest daily post: yesterday, or
+today between 23:59 and midnight, so tapping it right under the post works.
 Tone is controlled by a toxicity level of 0–9 (`/summary_now 3`). If the model's safety
 filter blocks the request, the bot automatically retries at a lower level, down to 0.
 
@@ -105,6 +108,7 @@ feed into the bot's replies. Refreshed automatically every 30 days.
 | Command | Description |
 |---|---|
 | `/summary_now [0-9]` | Summary for today; the argument sets the toxicity level (defaults to 9) |
+| `/summary_last_day [0-9]` | Summary for the day of the latest daily post (yesterday until 23:59) |
 | `/chatid` | Shows the chat_id and which services are enabled for this chat |
 | `/enable_summaries` | Enables automatic daily summaries |
 | `/disable_summaries` | Disables them |
