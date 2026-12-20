@@ -8,9 +8,19 @@ the provider is configured per chat.
 
 ## Features
 
-**Daily post.** At 23:59 (Europe/Kyiv) it posts **#Підсумки_дня** with only the day's
-top posts by reactions (see below) and a pointer to `/summary_last_day` for the full
-summary of that day. If nobody reacted to anything, nothing is posted.
+**Daily post.** At 23:59 (Europe/Kyiv) it posts **#Підсумки_дня**: the day's numbers
+("Цифри дня") followed by the top posts by reactions (see below), and a pointer to `/summary_last_day`
+for the full summary of that day. If there is nothing to show, nothing is posted.
+
+**Цифри дня.** Plain SQL, no model calls, ~0.3 s per chat: message count vs the previous
+week's average (and a 30-day record, once there are 14 days of history), the busiest
+10 minutes, the chattiest and the wordiest person (one line when it's the same person),
+most reactions received, most reactions per post (5+ posts), most reactions given, who
+got replies from the most people, the pair who replied to each other most, the largest
+reply tree of the day, reposted pictures ("баяни"), and how often the bot was called and
+rules fired. Bots, anonymous admins and channel posts are never nominated; names are
+plain text, not @mentions, so nobody gets pinged. Quiet days (<30 messages) get no block.
+Only in the daily post — `/summary_now` and `/summary_last_day` don't show it (`src/daily_stats/`).
 
 **Topic summary on demand.** `/summary_now` posts the topics discussed today, each
 linking to the topic's first message and to its initiator, followed by the top posts.
@@ -257,6 +267,7 @@ src/
   reactions/           # GIF replies to mentions of chosen subjects
   alerts/              # air raid alert GIFs
   top_posts/           # posts and reactions for the digest's top by reactions
+  daily_stats/         # "Цифри дня" block of the daily post
   save/                # "save" reply -> copy of the picture in your private chat
   tools/               # config, database, handlers, scheduler
 ```
