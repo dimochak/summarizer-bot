@@ -35,6 +35,10 @@ def no_real_db(request, monkeypatch):
         )
 
     monkeypatch.setattr(db_mod, "db", _forbidden)
+    # Модулі, що імпортують `db` напряму, тримають власне посилання на нього.
+    # Без підміни тут вони йшли в справжній пул і чекали 5 с тайм-ауту.
+    import src.panbot.history.manager as history_mod
+    monkeypatch.setattr(history_mod, "db", _forbidden)
     yield _forbidden
 
 
