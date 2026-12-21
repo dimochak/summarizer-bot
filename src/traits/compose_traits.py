@@ -154,18 +154,18 @@ async def refresh_user_traits_from_messages_llm(user_id: int, lang: str = "uk") 
         ),
     ]
 
-    try:
-        result = await llm.ainvoke(messages)
-        parsed = result.model_dump()
-        parsed["version"] = TRAITS_VERSION
-        parsed["sample_size"] = len(rows)
-        parsed["updated_from"] = "llm_messages_last_500"
-        await db_call(upsert_user_traits, user_id, parsed, int(time()))
-        return parsed
-    except Exception as e:
-        config.log.exception(f"Traits generation failed: {e}")
-        await db_call(upsert_user_traits, user_id, traits, int(time()))
-        return traits
+    # Помилку моделі не ковтаємо і нічого не записуємо: раніше тут зберігався
+    # порожній профіль зі свіжою датою. Коли OpenAI вимкнув gpt-5, так за
+    # десять днів стерлось 41 профіль, і жоден не потрапив у чергу на
+    # повторну спробу ще місяць. Тепер старий профіль лишається, а наступний
+    # щоденний прогін спробує знову; лог пише той, хто викликав.
+    result = await llm.ainvoke(messages)
+    parsed = result.model_dump()
+    parsed["version"] = TRAITS_VERSION
+    parsed["sample_size"] = len(rows)
+    parsed["updated_from"] = "llm_messages_last_500"
+    await db_call(upsert_user_traits, user_id, parsed, int(time()))
+    return parsed
 
 async def refresh_stale_user_traits(
     lang: str = "uk",

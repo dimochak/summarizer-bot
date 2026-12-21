@@ -93,3 +93,33 @@ async def test_batch_size_is_respected(monkeypatch):
     await traits_mod.refresh_stale_user_traits(now_ts=NOW)
 
     assert captured == [7]
+
+
+async def test_llm_failure_keeps_existing_profile(monkeypatch):
+    """Падіння моделі не повинне затирати профіль порожнім зі свіжою датою:
+    інакше людина місяць лишається без профілю і без повторної спроби."""
+    monkeypatch.setattr(traits_mod, "_get_last_user_messages", lambda uid, limit: [
+        {"chat_id": 1, "message_id": 1, "ts_utc": NOW, "username": "u", "full_name": "Петро", "text": "привіт"},
+    ])
+    upserts = []
+    monkeypatch.setattr(traits_mod, "upsert_user_traits", lambda *a: upserts.append(a))
+
+    class Broken:
+        async def ainvoke(self, messages):
+            raise RuntimeError("model_not_found")
+
+    monkeypatch.setattr(traits_mod, "get_structured_llm", lambda *a, **k: Broken())
+
+    with pytest.raises(RuntimeError):
+        await traits_mod.refresh_user_traits_from_messages_llm(42)
+    assert upserts == []
+
+
+async def test_llm_failure_is_not_counted_and_retried_next_day(monkeypatch):
+    monkeypatch.setattr(traits_mod, "get_user_ids_with_stale_traits", lambda c, limit: [42])
+
+    async def broken(uid, lang="uk"):
+        raise RuntimeError("model_not_found")
+
+    monkeypatch.setattr(traits_mod, "refresh_user_traits_from_messages_llm", broken)
+    assert await traits_mod.refresh_stale_user_traits(now_ts=NOW) == 0

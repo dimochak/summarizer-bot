@@ -1,0 +1,51 @@
+"""Профіль співрозмовника в промпті: дані з helpers, правила — у system.j2."""
+import pytest
+
+import src.panbot.helpers as helpers
+from src.panbot.prompts.factory import get_chat_prompt
+
+PROFILE = {
+    "summary": "Дотепна учасниця, пише коротко",
+    "topics": [{"name": "подорожі"}, {"name": "кулінарія"}],
+    "tone": {"friendliness": 0.75, "sarcasm": 0.88, "toxicity": 0.25},
+    "style": {"verbosity": 0.35, "emoji_usage": 0.86},
+}
+
+
+def _system(**overrides):
+    values = {"quoted_block": "", "traits_block": "", "custom_role": "", "is_creator": False,
+              "facts_block": "", "capabilities": "- вмію щось", "history": [],
+              "user_name": "Оля", "user_message": "привіт",
+              "has_image": False, "image_from_reply": False, "rule_block": "", **overrides}
+    return get_chat_prompt().format_messages(**values)[0].content
+
+
+def test_block_renders_readable_scores(monkeypatch):
+    monkeypatch.setattr(helpers, "get_user_traits", lambda uid: PROFILE)
+    block = helpers.get_traits_block(1)
+    assert "Опис: Дотепна учасниця" in block
+    assert "Теми: подорожі, кулінарія" in block
+    assert "сарказм 0.88" in block and "емодзі 0.86" in block
+
+
+@pytest.mark.parametrize("profile", [None, {"summary": "", "tone": {"friendliness": 0}}])
+def test_empty_profile_is_not_shown(monkeypatch, profile):
+    # Нулі заглушки модель читала б як «недружній, без гумору».
+    monkeypatch.setattr(helpers, "get_user_traits", lambda uid: profile)
+    assert helpers.get_traits_block(1) == ""
+
+
+def test_rules_appear_only_with_profile():
+    assert "ЯК ВРАХОВУВАТИ ПРОФІЛЬ" not in _system()
+    system = _system(traits_block="Опис: x")
+    assert "ЯК ВРАХОВУВАТИ ПРОФІЛЬ" in system
+    assert "Опис: x" in system
+    assert "Токсичність людини НЕ віддзеркалюй" in system
+
+
+@pytest.mark.parametrize("override", [{"is_creator": True}, {"custom_role": "ввічливий помічник"}])
+def test_sharpness_rules_skip_creator_and_custom_role(override):
+    """Творцю сарказм заборонений, а роль сама задає тон — гостроту не чіпаємо."""
+    system = _system(traits_block="Опис: x", **override)
+    assert "Гострота:" not in system
+    assert "Емодзі:" in system, "довжина й емодзі лишаються"
