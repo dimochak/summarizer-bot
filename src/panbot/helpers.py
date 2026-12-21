@@ -20,24 +20,32 @@ def get_quoted_block(message) -> str:
     return ""
 
 def get_traits_block(user_id) -> str:
+    """Профіль співрозмовника для промпту — лише дані.
+
+    Як їх використовувати, каже system.j2: правила тону залежать від ролі й
+    того, чи це Творець, а цього тут не видно.
+    """
     traits = get_user_traits(user_id) if user_id else None
-    if not traits:
+    # Порожній опис — це заглушка без даних (або профіль, стертий помилкою
+    # моделі): нулі в шкалах читались би як «недружній, без гумору».
+    if not traits or not traits.get("summary"):
         return ""
-    
+
     tone = traits.get("tone") or {}
     style = traits.get("style") or {}
-    lang = traits.get("language") or {}
     topics = traits.get("topics") or []
     topics_txt = ", ".join(t.get("name") for t in topics if isinstance(t, dict) and t.get("name"))[:200]
-    
-    traits_line = (
-        f'UserTraits: summary="{traits.get("summary", "")}", '
-        f'topics="{topics_txt}", '
-        f'tone(f={tone.get("friendliness", 0)}, s={tone.get("sarcasm", 0)}, tox={tone.get("toxicity", 0)}), '
-        f'style(verb={style.get("verbosity", 0)}, emoji={style.get("emoji_usage", 0)}), '
-        f'lang="{lang.get("primary", "mixed")}"'
+
+    def f(x) -> str:
+        return f"{float(x or 0):.2f}"
+
+    return (
+        f'Опис: {traits.get("summary", "")}\n'
+        f"Теми: {topics_txt or '—'}\n"
+        f'Тон: дружність {f(tone.get("friendliness"))}, сарказм {f(tone.get("sarcasm"))}, '
+        f'токсичність {f(tone.get("toxicity"))}\n'
+        f'Стиль: багатослівність {f(style.get("verbosity"))}, емодзі {f(style.get("emoji_usage"))}'
     )
-    return f"\n\n{traits_line}\nВраховуй ці риси користувача при формуванні відповіді."
 
 def check_summary_request(text: str):
     # Regex to find N messages, K hours or M minutes
