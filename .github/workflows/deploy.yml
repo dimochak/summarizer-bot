@@ -7,8 +7,11 @@ on:
     types:
       - completed
 
+# Група — гілка, на якій пройшли лінтери. Зі спільною групою запуск після
+# PR-лінтерів (він завжди skipped) міг прийти на секунди пізніше і скасувати
+# справжній деплой із master — так 21.12.2026 загубився деплой PR #56.
 concurrency:
-  group: fly-deploy
+  group: fly-deploy-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 jobs:
