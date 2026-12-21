@@ -159,12 +159,13 @@ will not produce daily summaries.
 TZ=Europe/Kyiv
 
 # Models
-OPENAI_MODEL_NAME=gpt-5.2
+OPENAI_MODEL_NAME=gpt-6.2-sol
+OPENAI_REASONING_EFFORT=low  # all OpenAI calls except rules; empty — model default (gpt-6.2-sol rejects "none")
 GEMINI_MODEL_NAME=gemini-2.5-flash
 # A cheaper model used solely for the "should I reply?" decision
 REPLY_DECISION_OPENAI_MODEL_NAME=
 REPLY_DECISION_GEMINI_MODEL_NAME=
-TRAITS_LLM_MODEL=gpt-5
+TRAITS_LLM_MODEL=            # empty — use OPENAI_MODEL_NAME
 
 # GIF reply when a specific person is tagged: "@username=folder" or "telegram_id=folder"
 MENTION_REACTIONS=

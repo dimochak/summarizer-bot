@@ -51,7 +51,7 @@ def resolve_model_name(provider: Provider, purpose: Purpose) -> str:
         if purpose == "decision":
             return config.REPLY_DECISION_OPENAI_MODEL_NAME or config.OPENAI_MODEL_NAME
         if purpose == "traits":
-            return config.TRAITS_MODEL_NAME
+            return config.TRAITS_MODEL_NAME or config.OPENAI_MODEL_NAME
         if purpose == "agent":
             return config.AGENT_OPENAI_MODEL_NAME or config.OPENAI_MODEL_NAME
         if purpose == "rules":
@@ -87,11 +87,10 @@ def get_llm(
     if provider == "openai":
         if not config.OPENAI_API_KEY:
             raise RuntimeError(f"OPENAI_API_KEY не заданий, а purpose={purpose} потребує OpenAI")
-        extra = {}
-        if purpose == "rules" and config.RULES_REASONING_EFFORT:
-            # Без цього gpt-5.x міркує на «medium» — секунди на кожне
-            # повідомлення чату. Для «так/ні» досить мінімуму.
-            extra["reasoning_effort"] = config.RULES_REASONING_EFFORT
+        # Без явного значення моделі міркують на «medium» — секунди на кожну
+        # відповідь. Правилам («так/ні» на кожне повідомлення) — своє значення.
+        effort = config.RULES_REASONING_EFFORT if purpose == "rules" else config.OPENAI_REASONING_EFFORT
+        extra = {"reasoning_effort": effort} if effort else {}
         return ChatOpenAI(
             model=model_name,
             api_key=config.OPENAI_API_KEY,
