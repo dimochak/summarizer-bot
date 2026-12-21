@@ -13,12 +13,18 @@ OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]
 
 TZ = os.getenv("TZ", "Europe/Kyiv")
 GEMINI_MODEL_NAME = os.getenv("GEMINI_MODEL_NAME", "gemini-2.5-flash")
-OPENAI_MODEL_NAME = os.getenv("OPENAI_MODEL_NAME", "gpt-5.2")
+OPENAI_MODEL_NAME = os.getenv("OPENAI_MODEL_NAME", "gpt-6.2-sol")
+# Глибина міркувань для всіх викликів OpenAI, крім правил (у них своя).
+# Моделі 6.x без явного значення міркують на «medium» — секунди зайвого
+# очікування в чаті, а gpt-6.2-sol ще й не приймає «none». Порожнє значення —
+# не передавати параметр зовсім (для моделей без reasoning, як-от gpt-4o).
+OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "low")
 REPLY_DECISION_GEMINI_MODEL_NAME = os.getenv("REPLY_DECISION_GEMINI_MODEL_NAME", "")
 REPLY_DECISION_OPENAI_MODEL_NAME = os.getenv("REPLY_DECISION_OPENAI_MODEL_NAME", "")
 
-# Раніше traits читав власну змінну оточення просто в модулі.
-TRAITS_MODEL_NAME = os.getenv("TRAITS_LLM_MODEL", "gpt-5")
+# Порожнє значення — основна модель OpenAI. Окремий жорсткий дефолт тут уже
+# раз підвів: gpt-5 вимкнули 11.12.2026, і профілі тихо перестали оновлюватись.
+TRAITS_MODEL_NAME = os.getenv("TRAITS_LLM_MODEL", "")
 
 # Модель для етапу збору фактів. Вона працює без персони й лише вирішує, які
 # інструменти покликати, тож тут доречна дешевша й швидша модель, ніж для
@@ -238,7 +244,8 @@ log.info(f"ALLOWED_CHAT_IDS={ALLOWED_CHAT_IDS}")
 log.info(f"KNOWN_CHAT_IDS={KNOWN_CHAT_IDS}")
 log.info(f"DATABASE_URL={_mask_password(DATABASE_URL)}")
 log.info(f"GEMINI_MODEL_NAME={GEMINI_MODEL_NAME}")
-log.info(f"OPENAI_MODEL_NAME={OPENAI_MODEL_NAME}")
+log.info(f"OPENAI_MODEL_NAME={OPENAI_MODEL_NAME}, effort={OPENAI_REASONING_EFFORT or 'default'}")
+log.info(f"TRAITS_MODEL_NAME={TRAITS_MODEL_NAME or OPENAI_MODEL_NAME}")
 log.info(f"REPLY_DECISION_GEMINI_MODEL_NAME={REPLY_DECISION_GEMINI_MODEL_NAME}")
 log.info(f"REPLY_DECISION_OPENAI_MODEL_NAME={REPLY_DECISION_OPENAI_MODEL_NAME}")
 log.info(f"PANBOT_CHAT_IDS={PANBOT_CHAT_IDS}")

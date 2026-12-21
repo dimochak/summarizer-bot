@@ -21,6 +21,7 @@ def chat_routing(monkeypatch):
     monkeypatch.setattr(config, "REPLY_DECISION_GEMINI_MODEL_NAME", "")
     monkeypatch.setattr(config, "TRAITS_MODEL_NAME", "traits-test")
     monkeypatch.setattr(config, "VOICE_GEMINI_MODEL_NAME", "")
+    monkeypatch.setattr(config, "OPENAI_REASONING_EFFORT", "")
 
 
 def test_chat_id_selects_openai():
@@ -107,8 +108,28 @@ def test_rules_use_cheap_model_with_low_reasoning(monkeypatch):
     assert llm.model_name == "nano-test"
     assert llm.reasoning_effort == "low"
 
+    monkeypatch.setattr(config, "OPENAI_REASONING_EFFORT", "medium")
     chat = llm_mod.get_llm(purpose="chat", provider="openai")
-    assert chat.reasoning_effort is None, "основну модель це не зачіпає"
+    assert chat.reasoning_effort == "medium", "основна модель має своє значення"
+    assert llm_mod.get_llm(purpose="rules", provider="openai").reasoning_effort == "low"
+
+
+@pytest.mark.parametrize("purpose", ["chat", "agent", "decision", "summary", "traits"])
+def test_openai_reasoning_effort_applies_to_every_purpose(monkeypatch, purpose):
+    # gpt-6.2-sol не приймає «none», а без параметра міркує на «medium».
+    monkeypatch.setattr(config, "OPENAI_REASONING_EFFORT", "low")
+    assert llm_mod.get_llm(purpose=purpose, provider="openai").reasoning_effort == "low"
+
+
+def test_empty_reasoning_effort_is_not_sent():
+    # Для моделей без reasoning (gpt-4o) параметр узагалі не можна передавати.
+    assert llm_mod.get_llm(purpose="chat", provider="openai").reasoning_effort is None
+
+
+def test_traits_fall_back_to_main_model(monkeypatch):
+    # Окремий дефолт gpt-5 вимкнули, і профілі тихо зламались.
+    monkeypatch.setattr(config, "TRAITS_MODEL_NAME", "")
+    assert llm_mod.resolve_model_name("openai", "traits") == "gpt-test"
 
 
 def test_rules_model_falls_back_to_main_when_unset(monkeypatch):
