@@ -206,6 +206,12 @@ def init_db():
             "ALTER TABLE photo_messages ADD COLUMN IF NOT EXISTS file_unique_id TEXT",
             # Без автора неможливо відрізнити баян від самоповтору.
             "ALTER TABLE photo_messages ADD COLUMN IF NOT EXISTS user_id BIGINT",
+            # Альбом: Telegram надсилає кожне фото окремим повідомленням зі
+            # спільним media_group_id, а знайти решту за ним API не дає.
+            # Індекс тут, а не в SCHEMA: на старих БД колонки ще немає.
+            "ALTER TABLE chat_posts ADD COLUMN IF NOT EXISTS media_group_id TEXT",
+            """CREATE INDEX IF NOT EXISTS idx_chat_posts_media_group
+               ON chat_posts(chat_id, media_group_id) WHERE media_group_id IS NOT NULL""",
             # photo_messages.file_id більше не пишеться (його читав лише petfinder),
             # але в наявних БД колонка має NOT NULL і без цього INSERT впав би.
             # Дані не чіпаємо — знімаємо лише обмеження. Умова обов'язкова: на
@@ -439,16 +445,31 @@ def upsert_chat_post(
     kind: str,
     preview: str | None,
     ts_utc: int,
+    media_group_id: str | None = None,
 ) -> None:
     with db() as conn, conn.cursor() as cur:
         cur.execute(
             """INSERT INTO chat_posts
-                   (chat_id, message_id, user_id, username, full_name, kind, preview, ts_utc)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                   (chat_id, message_id, user_id, username, full_name, kind, preview, ts_utc,
+                    media_group_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (chat_id, message_id) DO NOTHING""",
-            (chat_id, message_id, user_id, username, full_name, kind, preview, ts_utc),
+            (chat_id, message_id, user_id, username, full_name, kind, preview, ts_utc,
+             media_group_id),
         )
         conn.commit()
+
+
+def get_media_group_message_ids(chat_id: int, media_group_id: str) -> list[int]:
+    """Усі повідомлення альбому в порядку надсилання."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT message_id FROM chat_posts
+               WHERE chat_id = %s AND media_group_id = %s
+               ORDER BY message_id""",
+            (chat_id, media_group_id),
+        )
+        return [r["message_id"] for r in cur.fetchall()]
 
 
 def set_message_reactions(

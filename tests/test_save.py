@@ -67,6 +67,11 @@ class FakeBot:
             raise self.error
         self.copied.append((chat_id, from_chat_id, message_id))
 
+    async def copy_messages(self, chat_id, from_chat_id, message_ids):
+        if self.error:
+            raise self.error
+        self.copied.append((chat_id, from_chat_id, tuple(message_ids)))
+
 
 def run(msg, bot, chat_id=CHAT_ID):
     upd = type("U", (), {"effective_message": msg, "effective_chat": type("C", (), {"id": chat_id})()})()
@@ -237,3 +242,59 @@ async def test_anonymous_admin_post_ignored_for_lottery_users_too(lottery):
     msg = FakeMsg(ANON_ADMIN_POST)
     await run(msg, FakeBot())
     assert msg.replies == [], "на пост анонімного адміна — ні картинки, ні глузування"
+
+
+# --- альбом: усі фото одним повідомленням ---
+
+def album_photo(message_id):
+    return Message(message_id=message_id, date=NOW, chat=CHAT, from_user=User(2, "Оля", False),
+                   photo=(PhotoSize("fid", f"uid{message_id}", 100, 100),), media_group_id="album-1")
+
+
+@pytest.fixture
+def album_in_db(monkeypatch):
+    state = {"ids": [30, 31, 32], "asked": []}
+
+    def lookup(chat_id, group):
+        state["asked"].append((chat_id, group))
+        if isinstance(state["ids"], Exception):
+            raise state["ids"]
+        return state["ids"]
+
+    monkeypatch.setattr(save_mod, "get_media_group_message_ids", lookup)
+    return state
+
+
+async def test_album_copied_whole_in_one_call(album_in_db):
+    """Відповіли на друге фото альбому — в особисті йде весь альбом разом."""
+    msg, bot = FakeMsg(album_photo(31)), FakeBot()
+    await run(msg, bot)
+    assert album_in_db["asked"] == [(CHAT_ID, "album-1")]
+    assert bot.copied == [(PETRO.id, CHAT_ID, (30, 31, 32))]
+    assert msg.reactions == ["👍"]
+
+
+async def test_album_unknown_to_db_saves_the_one_photo(album_in_db):
+    # Альбом, надісланий до появи запису media_group_id, — як раніше, одне фото.
+    album_in_db["ids"] = []
+    msg, bot = FakeMsg(album_photo(31)), FakeBot()
+    await run(msg, bot)
+    assert bot.copied == [(PETRO.id, CHAT_ID, 31)]
+
+
+async def test_album_lookup_failure_still_saves_the_photo(album_in_db):
+    album_in_db["ids"] = RuntimeError("db down")
+    msg, bot = FakeMsg(album_photo(31)), FakeBot()
+    await run(msg, bot)
+    assert bot.copied == [(PETRO.id, CHAT_ID, 31)]
+
+
+async def test_single_photo_does_not_query_albums(album_in_db):
+    await run(FakeMsg(PHOTO), FakeBot())
+    assert album_in_db["asked"] == []
+
+
+async def test_album_forbidden_gives_start_link(album_in_db):
+    msg = FakeMsg(album_photo(31))
+    await run(msg, FakeBot(Forbidden("bot can't initiate conversation with a user")))
+    assert "start=save" in msg.replies[0]
