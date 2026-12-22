@@ -196,3 +196,14 @@ async def test_warns_when_bot_is_not_admin(monkeypatch):
 
     await tracking.warn_if_not_admin(Bot())
     assert len(warnings) == 1 and "чаті 2" in warnings[0]
+
+
+async def test_post_records_media_group(saved):
+    """Без media_group_id save не знайде решту альбому."""
+    from telegram import Message, PhotoSize, Update, User
+
+    msg = Message(message_id=7, date=datetime(2026, 12, 22, tzinfo=timezone.utc), chat=Chat(CHAT_ID, Chat.SUPERGROUP),
+                  from_user=User(1, "Петро", False), photo=(PhotoSize("f", "u", 1, 1),), media_group_id="album-1")
+    await tracking.register_post(Update(1, message=msg), None)
+    name, args = saved[0]
+    assert name == "upsert_chat_post" and args[1] == 7 and args[-1] == "album-1"

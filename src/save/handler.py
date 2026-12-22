@@ -5,7 +5,8 @@ Telegram не дозволяє боту писати першим: людина 
 відкриває особистий чат одним натиском.
 
 Пересилаємо через copy_message: Telegram сам копіює медіа з підписом, без
-повторного завантаження, і без позначки «переслано від».
+повторного завантаження, і без позначки «переслано від». Альбом копіюємо
+цілком через copy_messages — він і в особистих приходить одним альбомом.
 """
 import random
 import re
@@ -16,6 +17,7 @@ from telegram.error import BadRequest, Forbidden
 from telegram.ext import ContextTypes, filters
 
 import src.tools.config as config
+from src.tools.db import db_call, get_media_group_message_ids
 
 # «save», «Save!», « SAVE. » — лише саме слово, щоб не ловити «save me» в розмові.
 SAVE_PATTERN = re.compile(r"^\s*save\s*[!.]*\s*$", re.IGNORECASE)
@@ -53,6 +55,25 @@ def has_media(message) -> bool:
     return any(getattr(message, attr, None) for attr in _MEDIA)
 
 
+async def _album_ids(chat_id: int, target) -> list[int]:
+    """Повідомлення альбому, до якого належить target; [target] — якщо це не альбом.
+
+    Telegram не дає знайти решту альбому за media_group_id, тож беремо їх із
+    chat_posts. Альбоми до появи цього запису (або старші за retention) там
+    без групи — тоді зберігаємо лише те фото, на яке відповіли, як раніше.
+    """
+    group = getattr(target, "media_group_id", None)
+    if not group:
+        return [target.message_id]
+    try:
+        ids = await db_call(get_media_group_message_ids, chat_id, group)
+    except Exception as e:
+        config.log.warning(f"Save: не вдалось знайти альбом {group} у чаті {chat_id}: {e}")
+        ids = []
+    # copy_messages бере до 100 штук; в альбомі Telegram їх не більше 10.
+    return sorted(set(ids) | {target.message_id})[:100]
+
+
 async def _acknowledge(message) -> None:
     """Реакція на «save» замість повідомлення в чат: менше шуму."""
     try:
@@ -82,10 +103,14 @@ async def on_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await msg.reply_text(random.choice(LOTTERY_LOSE_PHRASES).format(chance=LOTTERY_CHANCE))
         return
 
+    ids = await _album_ids(chat.id, target)
     try:
-        await context.bot.copy_message(
-            chat_id=user.id, from_chat_id=chat.id, message_id=target.message_id
-        )
+        if len(ids) > 1:
+            await context.bot.copy_messages(chat_id=user.id, from_chat_id=chat.id, message_ids=ids)
+        else:
+            await context.bot.copy_message(
+                chat_id=user.id, from_chat_id=chat.id, message_id=target.message_id
+            )
     except Forbidden:
         # Людина ще не натискала Start або заблокувала бота.
         link = f"https://t.me/{context.bot.username}?start={START_PAYLOAD}"
@@ -102,7 +127,8 @@ async def on_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await msg.reply_text("Не вийшло зберегти: це повідомлення не можна скопіювати.")
         return
 
-    config.log.info(f"Save: повідомлення {target.message_id} з чату {chat.id} надіслано в особисті")
+    what = f"альбом із {len(ids)}" if len(ids) > 1 else f"повідомлення {target.message_id}"
+    config.log.info(f"Save: {what} з чату {chat.id} надіслано в особисті")
     await _acknowledge(msg)
 
 

@@ -278,3 +278,31 @@ def test_rule_claim_respects_cooldown_daily_limit_and_deactivation(live_db):
         with live_db() as conn:
             conn.cursor().execute("DELETE FROM bot_rules WHERE chat_id = %s", (chat,))
             conn.commit()
+
+
+def test_album_lookup_after_migration_of_old_schema(live_db):
+    """Стара БД без media_group_id: init_db додає колонку, а save знаходить альбом."""
+    from src.tools.db import get_media_group_message_ids, init_db, upsert_chat_post
+
+    with live_db() as conn:
+        conn.cursor().execute("ALTER TABLE chat_posts DROP COLUMN IF EXISTS media_group_id")
+        conn.commit()
+    init_db()
+
+    def wipe():
+        with live_db() as conn:
+            conn.cursor().execute("DELETE FROM chat_posts WHERE chat_id IN (%s, %s)", (TEST_CHAT_ID, TEST_CHAT_ID + 1))
+            conn.commit()
+
+    wipe()
+    try:
+        for mid in (12, 10, 11):
+            upsert_chat_post(TEST_CHAT_ID, mid, 1, None, "Оля", "photo", None, 1000, "album-1")
+        upsert_chat_post(TEST_CHAT_ID, 13, 1, None, "Оля", "photo", None, 1000)              # окреме фото
+        upsert_chat_post(TEST_CHAT_ID, 14, 1, None, "Оля", "photo", None, 1000, "album-2")   # інший альбом
+        upsert_chat_post(TEST_CHAT_ID + 1, 10, 1, None, "Оля", "photo", None, 1000, "album-1")  # інший чат
+
+        assert get_media_group_message_ids(TEST_CHAT_ID, "album-1") == [10, 11, 12]
+        assert get_media_group_message_ids(TEST_CHAT_ID, "nope") == []
+    finally:
+        wipe()

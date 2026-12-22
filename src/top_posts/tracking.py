@@ -94,6 +94,7 @@ async def register_post(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             kind,
             post_preview(msg, kind),
             _utc(msg.date),
+            msg.media_group_id,
         )
     except Exception as e:
         # Топ у дайджесті — дрібниця; збій тут не має ламати обробку повідомлення.
