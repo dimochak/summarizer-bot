@@ -49,3 +49,11 @@ def test_sharpness_rules_skip_creator_and_custom_role(override):
     system = _system(traits_block="Опис: x", **override)
     assert "Гострота:" not in system
     assert "Емодзі:" in system, "довжина й емодзі лишаються"
+
+
+@pytest.mark.parametrize("custom_role", ["", "помічник"])
+def test_bot_speaks_about_itself_in_masculine(custom_role):
+    """Ім'я «Ботяндра» тягнуло в жіночий рід, а «пан бот» — у чоловічий; рід
+    стрибав від відповіді до відповіді й підлаштовувався під співрозмовника."""
+    system = _system(custom_role=custom_role)
+    assert "Ти чоловічого роду" in system
