@@ -24,6 +24,7 @@ from src.tools.handlers import (
     cmd_disable_summaries,
     cmd_status_summaries,
 )
+from src.draw.faces import cmd_face_off, cmd_face_on, cmd_face_status
 from src.save.handler import SAVE_FILTER, cmd_start, on_save
 from src.tools.scheduler import schedule_daily
 from src.top_posts.tracking import on_reaction, register_post, warn_if_not_admin
@@ -106,6 +107,11 @@ def main():
     app.add_handler(CommandHandler("enable_summaries", cmd_enable_summaries))
     app.add_handler(CommandHandler("disable_summaries", cmd_disable_summaries))
     app.add_handler(CommandHandler("status_summaries", cmd_status_summaries))
+
+    # Згода малювати людину з її обличчям — вмикає лише сама людина.
+    app.add_handler(CommandHandler("face_on", cmd_face_on))
+    app.add_handler(CommandHandler("face_off", cmd_face_off))
+    app.add_handler(CommandHandler("face_status", cmd_face_status))
 
     schedule_daily(app)
     schedule_air_raid(app)

@@ -101,15 +101,23 @@ def env(monkeypatch):
             return None
         return func(*args, **kwargs)
 
-    async def fake_plan(message, user_text, has_photo):
+    state["people"] = []
+    state["plan_faces"] = []
+
+    async def fake_plan(message, user_text, has_photo, people=()):
         state["planned"].append((user_text, has_photo))
+        state["plan_people"] = list(people)
         return draw.DrawPlan(image_prompt="A cat on a Kyiv embankment, illustration",
-                             caption="Ось тобі кіт. Не дякуй <3")
+                             caption="Ось тобі кіт. Не дякуй <3", faces=state["plan_faces"])
+
+    async def fake_people(message):
+        return state["people"]
 
     images = FakeImages()
     state["images"] = images
     monkeypatch.setattr(draw, "db_call", fake_db_call)
     monkeypatch.setattr(draw, "plan_drawing", fake_plan)
+    monkeypatch.setattr(draw, "resolve_people", fake_people)
     monkeypatch.setattr(draw, "_openai", lambda: NS(images=images))
     monkeypatch.setattr(config, "IMAGE_DAILY_LIMIT", 2)
     monkeypatch.setattr(config, "IMAGE_CHAT_DAILY_LIMIT", 15)
@@ -273,3 +281,29 @@ async def test_plan_gets_replied_summary_in_full_plus_background(captured_plan):
     assert captured_plan["reply_to_id"] is None, "фон чату — і для реплаю"
     assert "ПОВІДОМЛЕННЯ, НА ЯКЕ ВІДПОВІДАЄ ПРОХАННЯ:\nPanBot: Підсумок дня:" in prompt
     assert len(summary) > 600 and summary[:2000] in prompt, "самарі не обрізане до 600"
+
+
+async def test_faces_from_plan_go_to_generator(env):
+    from src.draw.faces import Person
+
+    env["people"] = [
+        Person(1, "Петро", "автор прохання", consent=True, face=b"face-petro"),
+        Person(5, "Вова", "згаданий", consent=False),
+    ]
+    env["plan_faces"] = ["F1", "F2"]
+    await draw.handle_draw(FakeMsg("ботяндра, намалюй мене з @vovin"))
+    kind, kwargs = env["images"].calls[0]
+    assert kind == "edit" and kwargs["image"][1] == b"face-petro", "одне обличчя — без згоди Вови"
+    assert "F1 is the person in input image 1" in kwargs["prompt"]
+    assert "F2 is" not in kwargs["prompt"]
+    assert [p.name for p in env["plan_people"]] == ["Петро", "Вова"]
+
+
+async def test_draws_without_faces_if_people_lookup_fails(env, monkeypatch):
+    async def broken(message):
+        raise RuntimeError("telegram down")
+
+    monkeypatch.setattr(draw, "resolve_people", broken)
+    msg = FakeMsg()
+    await draw.handle_draw(msg)
+    assert env["images"].calls[0][0] == "generate" and msg.photos

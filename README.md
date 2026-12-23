@@ -123,6 +123,14 @@ feed into the bot's replies. Refreshed automatically every 30 days.
 | `/enable_summaries` | Enables automatic daily summaries |
 | `/disable_summaries` | Disables them |
 | `/status_summaries` | Shows the provider and the state of daily summaries |
+| `/face_on` | Lets the bot draw **you** with your real face (Telegram avatar); as a reply to your own photo — from that photo. Only for yourself |
+| `/face_off` | Withdraws it: you're drawn as a generic character again |
+| `/face_status` | Shows whether your face is on |
+
+Faces in drawings: the bot stores only the consent flag (and the Telegram `file_id` if you pointed at
+your own photo). The avatar is fetched at drawing time, sent to OpenAI with the request, and not kept.
+Who can appear: the requester, the author of the replied message and people mentioned in the request
+(`@username` or picked from the list) — never guessed from names. Up to 4 input images per drawing.
 
 ---
 
@@ -277,7 +285,7 @@ src/
   alerts/              # air raid alert GIFs
   top_posts/           # posts and reactions for the digest's top by reactions
   daily_stats/         # "Цифри дня" block of the daily post
-  draw/                # "Ботяндра, намалюй…" — images via gpt-image, own daily limits
+  draw/                # "Ботяндра, намалюй…" — images via gpt-image, own daily limits; faces by /face_on
   save/                # "save" reply -> copy of the picture in your private chat
   tools/               # config, database, handlers, scheduler
 ```

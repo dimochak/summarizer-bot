@@ -140,6 +140,15 @@ CREATE TABLE IF NOT EXISTS image_limits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_image_limits_chat_date ON image_limits(chat_id, date);
+
+-- Згода малювати людину з її обличчям (/face_on). Самих фото не зберігаємо:
+-- лише прапорець і, якщо людина вказала своє фото з чату, його file_id
+-- (посилання в Telegram). Інакше береться аватарка на момент малювання.
+CREATE TABLE IF NOT EXISTS face_consent (
+    user_id BIGINT PRIMARY KEY,
+    photo_file_id TEXT,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 
@@ -640,6 +649,37 @@ def get_image_usage(user_id: int, chat_id: int, date: str) -> int:
         )
         row = cur.fetchone()
         return row["count"] if row else 0
+
+
+def set_face_consent(user_id: int, photo_file_id: str | None = None) -> None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO face_consent (user_id, photo_file_id) VALUES (%s, %s)
+               ON CONFLICT (user_id)
+               DO UPDATE SET photo_file_id = EXCLUDED.photo_file_id, granted_at = now()""",
+            (user_id, photo_file_id),
+        )
+        conn.commit()
+
+
+def revoke_face_consent(user_id: int) -> bool:
+    """True — згода була й тепер знята."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM face_consent WHERE user_id = %s", (user_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def get_face_consents(user_ids: list[int]) -> dict[int, str | None]:
+    """{user_id: photo_file_id або None (тоді — аватарка)} для тих, хто погодився."""
+    if not user_ids:
+        return {}
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT user_id, photo_file_id FROM face_consent WHERE user_id = ANY(%s)",
+            (list(user_ids),),
+        )
+        return {r["user_id"]: r["photo_file_id"] for r in cur.fetchall()}
 
 
 def is_bot_message(chat_id: int, message_id: int) -> bool:
