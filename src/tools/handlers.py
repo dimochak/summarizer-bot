@@ -23,6 +23,7 @@ from src.tools.db import (
     set_custom_role
 )
 from src.agent.graph import format_context, gather_facts
+from src.draw.handler import handle_draw, is_draw_request
 from src.panbot.engine.core import PanBotEngine
 from src.panbot.engine.summary import SummaryEngine
 from src.panbot.helpers import (
@@ -281,6 +282,12 @@ async def _panbot_reply(msg: Message, chat: Chat) -> bool:
     reply_decision = await should_reply_with_agent(msg)
     if reply_decision is None:
         return False
+
+    # «Ботяндра, намалюй…» — окремий шлях: відповідь картинкою, свої ліміти.
+    # Класифікатор тут не питаємо: прохання намалювати — завжди виклик.
+    if chat.id in config.IMAGE_CHAT_IDS and is_draw_request(msg.text or msg.caption):
+        await handle_draw(msg)
+        return True
 
     if not reply_decision.reply:
         # Замість текстової «іронічної відмови» — лише реакція. Готові

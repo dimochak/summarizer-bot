@@ -130,6 +130,16 @@ CREATE TABLE IF NOT EXISTS voice_limits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_voice_limits_date ON voice_limits(date);
+
+CREATE TABLE IF NOT EXISTS image_limits (
+    user_id BIGINT NOT NULL,
+    chat_id BIGINT NOT NULL,
+    date TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, chat_id, date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_image_limits_chat_date ON image_limits(chat_id, date);
 """
 
 
@@ -576,6 +586,62 @@ def release_voice_slot(user_id: int, chat_id: int, date: str) -> None:
         conn.commit()
 
 
+def claim_image_slot(
+    user_id: int, chat_id: int, date: str, user_limit: int, chat_limit: int
+) -> str | None:
+    """Займає слот на картинку. None — зайнято; "user" чи "chat" — який ліміт вичерпано.
+
+    Картинка коштує центи, а не частки цента, тож обидва ліміти перевіряємо
+    й займаємо атомарно: блокування на чат не дає двом одночасним «намалюй»
+    проскочити повз стелю чату.
+    """
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (chat_id,))
+        cur.execute(
+            """SELECT coalesce(sum(count), 0) AS chat_n,
+                      coalesce(sum(count) FILTER (WHERE user_id = %s), 0) AS user_n
+               FROM image_limits WHERE chat_id = %s AND date = %s""",
+            (user_id, chat_id, date),
+        )
+        row = cur.fetchone()
+        if row["user_n"] >= user_limit:
+            conn.commit()
+            return "user"
+        if row["chat_n"] >= chat_limit:
+            conn.commit()
+            return "chat"
+        cur.execute(
+            """INSERT INTO image_limits (user_id, chat_id, date, count)
+               VALUES (%s, %s, %s, 1)
+               ON CONFLICT (user_id, chat_id, date)
+               DO UPDATE SET count = image_limits.count + 1""",
+            (user_id, chat_id, date),
+        )
+        conn.commit()
+        return None
+
+
+def release_image_slot(user_id: int, chat_id: int, date: str) -> None:
+    """Повертає слот: збій чи відмова модерації ліміт не зʼїдають."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE image_limits SET count = count - 1
+               WHERE user_id=%s AND chat_id=%s AND date=%s AND count > 0""",
+            (user_id, chat_id, date),
+        )
+        conn.commit()
+
+
+def get_image_usage(user_id: int, chat_id: int, date: str) -> int:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT count FROM image_limits WHERE user_id=%s AND chat_id=%s AND date=%s",
+            (user_id, chat_id, date),
+        )
+        row = cur.fetchone()
+        return row["count"] if row else 0
+
+
 def is_bot_message(chat_id: int, message_id: int) -> bool:
     with db() as conn, conn.cursor() as cur:
         cur.execute(
@@ -779,6 +845,9 @@ def cleanup_old_data(days: int):
         deleted_limits = cur.rowcount
 
         cur.execute("DELETE FROM voice_limits WHERE date < %s", (cutoff_date,))
+        deleted_limits += cur.rowcount
+
+        cur.execute("DELETE FROM image_limits WHERE date < %s", (cutoff_date,))
         deleted_limits += cur.rowcount
 
         cur.execute("DELETE FROM chat_posts WHERE ts_utc < %s", (cutoff_ts,))

@@ -306,3 +306,29 @@ def test_album_lookup_after_migration_of_old_schema(live_db):
         assert get_media_group_message_ids(TEST_CHAT_ID, "nope") == []
     finally:
         wipe()
+
+
+def test_image_slots_respect_user_and_chat_limits(live_db):
+    """2 картинки на людину, стеля на чат; повернутий слот можна зайняти знову."""
+    from src.tools.db import claim_image_slot, get_image_usage, release_image_slot
+
+    day = "2026-12-23"
+
+    def wipe():
+        with live_db() as conn:
+            conn.cursor().execute("DELETE FROM image_limits WHERE chat_id = %s", (TEST_CHAT_ID,))
+            conn.commit()
+
+    wipe()
+    try:
+        assert claim_image_slot(1, TEST_CHAT_ID, day, 2, 3) is None
+        assert claim_image_slot(1, TEST_CHAT_ID, day, 2, 3) is None
+        assert claim_image_slot(1, TEST_CHAT_ID, day, 2, 3) == "user"
+        assert claim_image_slot(2, TEST_CHAT_ID, day, 2, 3) is None
+        assert claim_image_slot(3, TEST_CHAT_ID, day, 2, 3) == "chat", "стеля чату — 3"
+        release_image_slot(2, TEST_CHAT_ID, day)
+        assert claim_image_slot(3, TEST_CHAT_ID, day, 2, 3) is None
+        assert get_image_usage(1, TEST_CHAT_ID, day) == 2
+        assert claim_image_slot(1, TEST_CHAT_ID, "2026-12-24", 2, 3) is None, "новий день — новий ліміт"
+    finally:
+        wipe()
