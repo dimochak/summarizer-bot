@@ -74,18 +74,12 @@ class ChatContextHistory(BaseChatMessageHistory):
         if not self.reply_to_id:
             return []
 
-        chain = self._fetch_reply_chain(self.reply_to_id, max_depth=25)
-        if not chain:
-            return []
-
-        bot_index = next(
-            (idx for idx, row in enumerate(chain) if row["user_id"] == config.BOT_USER_ID),
-            None,
-        )
-        if bot_index is not None:
-            return chain[: bot_index + 1]
-
-        return chain[:1]
+        # Увесь ланцюжок, а не обрізаний на першому повідомленні бота. Раніше
+        # у відповідь на репліку бота модель бачила лише цю репліку: Тамара
+        # процитувала вірш, бот відповів, а на «хто автор?» у відповідь на
+        # відповідь бота сам вірш до моделі вже не доходив. Довжину обмежують
+        # max_depth і бюджет токенів у messages.
+        return self._fetch_reply_chain(self.reply_to_id, max_depth=25)
 
     def _fetch_reply_chain(self, message_id: int, max_depth: int = 25) -> list[dict]:
         """Ланцюжок повідомлень угору за reply_to_message_id.
