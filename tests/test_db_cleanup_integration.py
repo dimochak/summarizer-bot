@@ -332,3 +332,18 @@ def test_image_slots_respect_user_and_chat_limits(live_db):
         assert claim_image_slot(1, TEST_CHAT_ID, "2026-12-24", 2, 3) is None, "новий день — новий ліміт"
     finally:
         wipe()
+
+
+def test_face_consent_roundtrip(live_db):
+    """Згода: увімкнути, змінити джерело, зняти; бот пам'ятає лише file_id."""
+    from src.tools import db
+
+    db.set_face_consent(42)
+    db.set_face_consent(43, "file-abc")
+    assert db.get_face_consents([42, 43, 44]) == {42: None, 43: "file-abc"}
+    db.set_face_consent(42, "file-own")
+    assert db.get_face_consents([42]) == {42: "file-own"}
+    assert db.revoke_face_consent(42) is True
+    assert db.revoke_face_consent(42) is False
+    assert db.get_face_consents([42]) == {}
+    assert db.get_face_consents([]) == {}

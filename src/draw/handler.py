@@ -24,6 +24,7 @@ from telegram.constants import ChatAction, ParseMode
 import src.tools.config as config
 from src.agent.graph import format_context
 from src.core.llm import get_structured_llm
+from src.draw.faces import MAX_INPUT_IMAGES, Person, resolve_people
 from src.panbot.history.manager import ChatContextHistory
 from src.panbot.vision import find_image
 from src.tools.db import add_message, claim_image_slot, db_call, release_image_slot
@@ -73,17 +74,33 @@ PLAN_SYSTEM = """Ти — ботяндра, дотепний українськ�
    - Тем, яких немає ні в проханні, ні в контексті, не вигадуй.
    Додай стиль, композицію, настрій. Якщо стиль не задано — обери доречний сам.
    Якщо є вхідне фото — опиши, як саме його змінити, а не що на ньому вже є.
-   Реальних людей з чату малюй як узагальнених персонажів за описом, без фото їхніх облич.
+   ЛЮДИ. Тобі дають список учасників, на яких вказує прохання, з мітками F1, F2…
+   - «є фото обличчя»: якщо людина справді має бути на картинці, називай її в image_prompt
+     лише міткою (F1, F2) — генератор отримає її обличчя окремо — і додай мітку в faces.
+     Малюй їх впізнавано й доброзичливо: дружня карикатура — так; приниження, потворність,
+     сексуалізація, насильство над ними — ні, навіть якщо про це просять.
+   - без фото обличчя: малюй узагальненим персонажем за описом з контексту, без рис
+     реальної людини, і в faces не додавай.
+   - Автор прохання в списку завжди, але малюй його, лише коли просять («намалюй мене»,
+     «нас», «як я…»).
+   Решту реальних людей з чату — лише узагальненими персонажами.
 2. caption — короткий підпис до картинки українською (до 200 символів), у твоєму
    іронічному стилі. Підпис — про те, що намальовано і навіщо просили, а не відповідь
    на випадкові останні репліки чату, які до прохання не стосуються.
+   Якщо людину просили намалювати, а обличчя вона не дала (/face_on) чи аватарка
+   прихована, — можна іронічно про це згадати. Тегів @ у підписі не став.
    Про себе — у чоловічому роді. Не переказуй image_prompt.
+3. faces — мітки людей з фото обличчя, які справді є на картинці (не більше {max_faces}).
 """
 
 
 class DrawPlan(BaseModel):
     image_prompt: str = Field(description="Детальний опис картинки англійською для генератора")
     caption: str = Field(description="Короткий іронічний підпис українською, до 200 символів")
+    faces: list[str] = Field(
+        default_factory=list,
+        description="Мітки (F1, F2…) людей з фото обличчя, які є на картинці",
+    )
 
 
 _client: AsyncOpenAI | None = None
@@ -132,7 +149,22 @@ def _replied_text(message: Message) -> str:
     return f"{author}: {text}"
 
 
-async def plan_drawing(message: Message, user_text: str, has_photo: bool) -> DrawPlan:
+def _people_block(people: list[Person]) -> str:
+    lines = []
+    for i, p in enumerate(people, 1):
+        if p.face:
+            state = "є фото обличчя"
+        elif p.consent:
+            state = "дозволив обличчя, але аватарка прихована — малюй узагальнено"
+        else:
+            state = "обличчя не дозволяв (/face_on) — малюй узагальнено"
+        lines.append(f"- F{i}: {p.name} ({p.role}) — {state}")
+    return "\n".join(lines)
+
+
+async def plan_drawing(
+    message: Message, user_text: str, has_photo: bool, people: list[Person] = ()
+) -> DrawPlan:
     # Фон чату беремо завжди, навіть для реплаю: інакше на «намалюй чат за
     # цим самарі» модель бачила б лише самарі без живої розмови.
     background = ChatContextHistory(
@@ -150,13 +182,51 @@ async def plan_drawing(message: Message, user_text: str, has_photo: bool) -> Dra
         parts.append(f"ФОН ЧАТУ (останні повідомлення, від старих до нових):\n{context}")
     if replied:
         parts.append(f"ПОВІДОМЛЕННЯ, НА ЯКЕ ВІДПОВІДАЄ ПРОХАННЯ:\n{replied}")
+    if people:
+        parts.append(f"ЛЮДИ, НА ЯКИХ ВКАЗУЄ ПРОХАННЯ:\n{_people_block(people)}")
     parts.append(f"ПРОХАННЯ від {author}:\n{user_text}")
     if has_photo:
         parts.append("До прохання додано фото — його треба перемалювати/змінити.")
+    max_faces = MAX_INPUT_IMAGES - (1 if has_photo else 0)
     llm = get_structured_llm(DrawPlan, chat_id=message.chat.id, purpose="chat")
-    return await llm.ainvoke(
-        [SystemMessage(content=PLAN_SYSTEM), HumanMessage(content="\n\n".join(parts))]
-    )
+    return await llm.ainvoke([
+        SystemMessage(content=PLAN_SYSTEM.replace("{max_faces}", str(max_faces))),
+        HumanMessage(content="\n\n".join(parts)),
+    ])
+
+
+def pick_faces(plan: DrawPlan, people: list[Person], has_photo: bool) -> list[tuple[str, Person]]:
+    """[(мітка, людина)] — обличчя, які справді йдуть генератору, у порядку плану.
+
+    Лише ті, хто має фото обличчя: мітку людини без згоди планувальник міг
+    назвати помилково — її обличчя однаково не передаємо."""
+    slots = MAX_INPUT_IMAGES - (1 if has_photo else 0)
+    picked, seen = [], set()
+    for label in plan.faces:
+        label = label.strip().upper()
+        if not label.startswith("F") or not label[1:].isdigit() or label in seen:
+            continue
+        idx = int(label[1:]) - 1
+        if 0 <= idx < len(people) and people[idx].face:
+            seen.add(label)
+            picked.append((label, people[idx]))
+    return picked[:slots]
+
+
+def faces_prompt(prompt: str, faces: list[tuple[str, Person]], has_photo: bool) -> str:
+    """Пояснення генератору, яке вхідне зображення — чиє обличчя."""
+    if not faces:
+        return prompt
+    first = 2 if has_photo else 1
+    lines = []
+    if has_photo:
+        lines.append("Input image 1 is the photo to transform.")
+    for n, (label, _person) in enumerate(faces, first):
+        lines.append(
+            f"{label} is the person in input image {n}: keep their real facial features, "
+            "hairstyle and accessories so they are clearly recognizable."
+        )
+    return prompt + "\n\n" + "\n".join(lines)
 
 
 async def _photo_bytes(message: Message) -> bytes | None:
@@ -168,16 +238,22 @@ async def _photo_bytes(message: Message) -> bytes | None:
     return bytes(await file.download_as_bytearray())
 
 
-async def render(prompt: str, photo: bytes | None) -> tuple[bytes, object]:
-    """PNG і usage від gpt-image. Фото — перемальовуємо, інакше малюємо з нуля."""
+async def render(
+    prompt: str, photo: bytes | None, faces: list[bytes] = ()
+) -> tuple[bytes, object]:
+    """PNG і usage від gpt-image. Є фото чи обличчя — малюємо з них, інакше з нуля."""
     common = dict(
         model=config.IMAGE_MODEL_NAME,
         prompt=prompt,
         quality=config.IMAGE_QUALITY,
         size=config.IMAGE_SIZE,
     )
-    if photo is not None:
-        result = await _openai().images.edit(image=("photo.jpg", photo, "image/jpeg"), **common)
+    images = [("photo.jpg", photo, "image/jpeg")] if photo is not None else []
+    images += [(f"face{i}.jpg", face, "image/jpeg") for i, face in enumerate(faces, 1)]
+    if len(images) == 1:
+        result = await _openai().images.edit(image=images[0], **common)
+    elif images:
+        result = await _openai().images.edit(image=images, **common)
     else:
         result = await _openai().images.generate(**common)
     return base64.b64decode(result.data[0].b64_json), getattr(result, "usage", None)
@@ -219,8 +295,17 @@ async def handle_draw(message: Message) -> None:
     uploading = asyncio.create_task(_keep_uploading(message, stop))
     try:
         photo = await _photo_bytes(message)
-        plan = await plan_drawing(message, user_text, has_photo=photo is not None)
-        image, usage = await render(plan.image_prompt, photo)
+        try:
+            people = await resolve_people(message)
+        except Exception as e:
+            # Без облич — не привід не малювати.
+            config.log.warning(f"Draw: не вдалось визначити людей: {e!r}")
+            people = []
+        has_photo = photo is not None
+        plan = await plan_drawing(message, user_text, has_photo, people)
+        faces = pick_faces(plan, people, has_photo)
+        prompt = faces_prompt(plan.image_prompt, faces, has_photo)
+        image, usage = await render(prompt, photo, [p.face for _, p in faces])
     except BadRequestError as e:
         await db_call(release_image_slot, user_id, chat_id, today)
         if _is_moderation_block(e):
@@ -245,9 +330,9 @@ async def handle_draw(message: Message) -> None:
         caption=html.escape(caption)[:CAPTION_LIMIT],
         parse_mode=ParseMode.HTML,
     )
+    kind = "перемальовка" if photo else "з нуля"
     config.log.info(
-        f"Draw: картинка в чаті {chat_id} ({'перемальовка' if photo else 'з нуля'}), "
-        f"{_usage_usd(usage)}"
+        f"Draw: картинка в чаті {chat_id} ({kind}, облич: {len(faces)}), {_usage_usd(usage)}"
     )
 
     # В історію — що саме намальовано: інакше «перемалюй з котом» наступним
