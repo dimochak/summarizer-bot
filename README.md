@@ -188,6 +188,14 @@ VOICE_GEMINI_MODEL_NAME=    # empty — use GEMINI_MODEL_NAME
 VOICE_MAX_SECONDS=300       # longer ones are not transcribed
 VOICE_DAILY_LIMIT=5         # transcriptions per person per chat per day
 
+# "Ботяндра, намалюй…" — image generation (OpenAI gpt-image)
+IMAGE_CHAT_IDS=             # where drawing is on; empty — feature off
+IMAGE_MODEL_NAME=gpt-image-2.6-flare
+IMAGE_QUALITY=high          # ~$0.055 per 1024x1024 image
+IMAGE_SIZE=1024x1024
+IMAGE_DAILY_LIMIT=2         # images per person per chat per day
+IMAGE_CHAT_DAILY_LIMIT=15   # images per chat per day (caps the month at ~$25)
+
 # Autonomous rules (set from the chat by the creator)
 RULES_OPENAI_MODEL_NAME=gpt-5.4-nano
 RULES_GEMINI_MODEL_NAME=gemini-3.5-flash-lite
@@ -269,6 +277,7 @@ src/
   alerts/              # air raid alert GIFs
   top_posts/           # posts and reactions for the digest's top by reactions
   daily_stats/         # "Цифри дня" block of the daily post
+  draw/                # "Ботяндра, намалюй…" — images via gpt-image, own daily limits
   save/                # "save" reply -> copy of the picture in your private chat
   tools/               # config, database, handlers, scheduler
 ```

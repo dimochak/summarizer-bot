@@ -140,6 +140,20 @@ if _voice_env:
     VOICE_CHAT_IDS = {int(x.strip()) for x in _voice_env.split(",") if x.strip()}
 
 
+# «Ботяндра, намалюй…». Порожньо — вимкнено. Картинка high 1024×1024 у
+# gpt-image-2.6-flare коштує ~$0.053 (+ ~$0.002 на текстовий запит), тож
+# стеля на чат 15/день обмежує місяць ~$25.
+_image_env = os.getenv("IMAGE_CHAT_IDS")
+IMAGE_CHAT_IDS = set()
+if _image_env:
+    IMAGE_CHAT_IDS = {int(x.strip()) for x in _image_env.split(",") if x.strip()}
+IMAGE_MODEL_NAME = os.getenv("IMAGE_MODEL_NAME", "gpt-image-2.6-flare")
+IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "high")
+IMAGE_SIZE = os.getenv("IMAGE_SIZE", "1024x1024")
+IMAGE_DAILY_LIMIT = int(os.getenv("IMAGE_DAILY_LIMIT", "2"))            # на людину в чаті
+IMAGE_CHAT_DAILY_LIMIT = int(os.getenv("IMAGE_CHAT_DAILY_LIMIT", "15"))  # на весь чат
+
+
 # Люди, для яких «save» спрацьовує лише з фіксованою імовірністю (46%).
 # ID — лише в секреті на Fly.
 _save_lottery_env = os.getenv("SAVE_LOTTERY_USER_IDS")
@@ -273,3 +287,7 @@ log.info(f"VOICE_CHAT_IDS={VOICE_CHAT_IDS}")
 log.info(f"VOICE_GEMINI_MODEL_NAME={VOICE_GEMINI_MODEL_NAME}")
 log.info(f"VOICE_MAX_SECONDS={VOICE_MAX_SECONDS}")
 log.info(f"VOICE_DAILY_LIMIT={VOICE_DAILY_LIMIT}")
+log.info(
+    f"IMAGE: chats={IMAGE_CHAT_IDS}, model={IMAGE_MODEL_NAME}, quality={IMAGE_QUALITY}, "
+    f"size={IMAGE_SIZE}, limits={IMAGE_DAILY_LIMIT}/людину, {IMAGE_CHAT_DAILY_LIMIT}/чат"
+)

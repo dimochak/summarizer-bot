@@ -49,6 +49,13 @@ def describe_capabilities(chat_id: int) -> str:
         "Для цього треба один раз відкрити мене в приваті й натиснути Start."
     )
 
+    if chat_id in config.IMAGE_CHAT_IDS:
+        lines.append(
+            f"Малюю картинки: «ботяндра, намалюй …» або у відповідь на фото — «перемалюй це як …». "
+            f"Ліміт — {config.IMAGE_DAILY_LIMIT} картинки на людину і {config.IMAGE_CHAT_DAILY_LIMIT} "
+            "на весь чат на день."
+        )
+
     if chat_id in config.VOICE_CHAT_IDS:
         lines.append("Розшифровую голосові й кружечки. Якщо там лише хропіння — кажу прокидатись.")
 
