@@ -247,6 +247,29 @@ def test_context_includes_replied_message_even_if_old(monkeypatch):
     assert messages[0].content == "Old User: Старе повідомлення"
 
 
+def test_reply_to_bot_keeps_what_bot_was_answering(monkeypatch):
+    """Реплай на відповідь бота: модель має бачити й те, на що бот відповідав.
+
+    Реальний кейс: учасниця цитує вірш, бот відповідає, а на «хто автор?»
+    у відповідь на відповідь бота раніше доходила лише репліка бота.
+    """
+    import src.tools.config as config
+    from src.panbot.history.manager import ChatContextHistory
+
+    monkeypatch.setattr(config, "BOT_USER_ID", 777)
+    chain = [  # від найближчого до найдальшого, як віддає CTE
+        {"text": "Ні, я не людина.", "full_name": "Бот", "username": "bot", "ts_utc": 300, "user_id": 777, "message_id": 3, "reply_to_message_id": 2},
+        {"text": "Ти знаєш, що ти — людина?", "full_name": "Оля", "username": "o", "ts_utc": 200, "user_id": 5, "message_id": 2, "reply_to_message_id": 1},
+        {"text": "Щось попереднє від бота", "full_name": "Бот", "username": "bot", "ts_utc": 100, "user_id": 777, "message_id": 1, "reply_to_message_id": None},
+    ]
+    monkeypatch.setattr(ChatContextHistory, "_fetch_messages", lambda self, s, e: [])
+    monkeypatch.setattr(ChatContextHistory, "_fetch_reply_chain", lambda self, mid, max_depth=25: chain)
+
+    messages = ChatContextHistory(chat_id=1, current_message_id=4, reply_to_id=3).messages
+    contents = [m.content for m in messages]
+    assert contents == ["Щось попереднє від бота", "Оля: Ти знаєш, що ти — людина?", "Ні, я не людина."]
+
+
 def test_general_context_not_fetched_when_thread_exists(monkeypatch):
     """Загальний фон не тягнемо, коли є тред — раніше запит на 2000 рядків
     виконувався завжди, а результат викидався."""
