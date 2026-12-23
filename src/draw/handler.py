@@ -36,6 +36,14 @@ DRAW_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Контекст для малювання ширший, ніж для звичайної відповіді: на «намалюй,
+# як ти бачиш наш чат» восьми останніх реплік мало — картинка й підпис
+# чіплялись за останню хвилину розмови.
+DRAW_CONTEXT_MESSAGES = 60
+DRAW_CONTEXT_CHARS = 300
+# Повідомлення, на яке відповідають (часто самарі чату), — майже повністю.
+REPLIED_CHARS = 4000
+
 # Telegram обрізає підпис до фото на 1024 символах.
 CAPTION_LIMIT = 1024
 # Ціна токена картинки на виході для оцінки в лозі (gpt-image-2.6, $/1M).
@@ -55,13 +63,21 @@ FAILED_TEXT = "Пензель зламався, картинка не вийшл
 PLAN_SYSTEM = """Ти — ботяндра, дотепний український чат-бот, і тебе попросили намалювати картинку.
 Твоє завдання — підготувати два тексти:
 1. image_prompt — детальний опис картинки для генератора зображень (англійською).
-   Розкрий з контексту розмови, що саме і кого малювати: займенники, «це», «його машину»,
-   прізвиська, внутрішні жарти чату. Додай стиль, композицію, настрій. Якщо стиль не
-   задано — обери доречний сам (ілюстрація, мультяшний, фото тощо).
+   Що малювати, визначає ПРОХАННЯ. Контекст потрібен, щоб розкрити посилання в ньому:
+   займенники, «це», «його машину», прізвиська, внутрішні жарти чату.
+   - Якщо прохання про конкретне («намалюй це», «його BMW») — бери те, на що воно
+     вказує: повідомлення, на яке відповідають, або останні репліки.
+   - Якщо прохання про чат загалом («як ти бачиш наш чат», «групове фото учасників»,
+     «за цим самарі») — збери теми, людей і жарти з УСЬОГО фону та з повідомлення,
+     на яке відповідають. Не будуй картинку довкола останніх двох-трьох реплік.
+   - Тем, яких немає ні в проханні, ні в контексті, не вигадуй.
+   Додай стиль, композицію, настрій. Якщо стиль не задано — обери доречний сам.
    Якщо є вхідне фото — опиши, як саме його змінити, а не що на ньому вже є.
    Реальних людей з чату малюй як узагальнених персонажів за описом, без фото їхніх облич.
 2. caption — короткий підпис до картинки українською (до 200 символів), у твоєму
-   іронічному стилі. Про себе — у чоловічому роді. Не переказуй image_prompt.
+   іронічному стилі. Підпис — про те, що намальовано і навіщо просили, а не відповідь
+   на випадкові останні репліки чату, які до прохання не стосуються.
+   Про себе — у чоловічому роді. Не переказуй image_prompt.
 """
 
 
@@ -103,18 +119,37 @@ async def _keep_uploading(message: Message, stop: asyncio.Event) -> None:
             pass
 
 
-async def plan_drawing(message: Message, user_text: str, has_photo: bool) -> DrawPlan:
+def _replied_text(message: Message) -> str:
     reply_to = message.reply_to_message
-    history = ChatContextHistory(
-        chat_id=message.chat.id,
-        current_message_id=message.message_id,
-        reply_to_id=reply_to.message_id if reply_to else None,
+    if reply_to is None:
+        return ""
+    text = reply_to.text or reply_to.caption or ""
+    if not text:
+        return ""
+    if len(text) > REPLIED_CHARS:
+        text = text[:REPLIED_CHARS] + "…"
+    author = getattr(getattr(reply_to, "from_user", None), "full_name", None) or "учасник"
+    return f"{author}: {text}"
+
+
+async def plan_drawing(message: Message, user_text: str, has_photo: bool) -> DrawPlan:
+    # Фон чату беремо завжди, навіть для реплаю: інакше на «намалюй чат за
+    # цим самарі» модель бачила б лише самарі без живої розмови.
+    background = ChatContextHistory(
+        chat_id=message.chat.id, current_message_id=message.message_id, reply_to_id=None
     )
-    context = format_context(await db_call(lambda: history.messages))
+    context = format_context(
+        await db_call(lambda: background.messages),
+        messages=DRAW_CONTEXT_MESSAGES,
+        chars=DRAW_CONTEXT_CHARS,
+    )
+    replied = _replied_text(message)
     author = message.from_user.full_name if message.from_user else "учасник"
     parts = []
     if context:
-        parts.append(f"КОНТЕКСТ РОЗМОВИ:\n{context}")
+        parts.append(f"ФОН ЧАТУ (останні повідомлення, від старих до нових):\n{context}")
+    if replied:
+        parts.append(f"ПОВІДОМЛЕННЯ, НА ЯКЕ ВІДПОВІДАЄ ПРОХАННЯ:\n{replied}")
     parts.append(f"ПРОХАННЯ від {author}:\n{user_text}")
     if has_photo:
         parts.append("До прохання додано фото — його треба перемалювати/змінити.")
