@@ -134,19 +134,21 @@ CONTEXT_MESSAGES = 8
 CONTEXT_CHARS = 600
 
 
-def format_context(history: list) -> str:
+def format_context(
+    history: list, messages: int = CONTEXT_MESSAGES, chars: int = CONTEXT_CHARS
+) -> str:
     """Останні репліки історії у вигляді тексту для агента.
 
     Повна історія — до 20k токенів, і агенту вона не потрібна: щоб зрозуміти,
     про що «а скільки вона коштує», досить кількох останніх повідомлень.
     """
     lines = []
-    for message in history[-CONTEXT_MESSAGES:]:
+    for message in history[-messages:]:
         text = message.content if isinstance(message.content, str) else ""
         if not text:
             continue
-        if len(text) > CONTEXT_CHARS:
-            text = text[:CONTEXT_CHARS] + "…"
+        if len(text) > chars:
+            text = text[:chars] + "…"
         # Репліки людей уже мають вигляд «Імʼя: текст», а бота — ні.
         lines.append(text if message.type == "human" else f"Ботяндра: {text}")
     return "\n".join(lines)

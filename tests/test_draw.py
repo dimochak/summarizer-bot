@@ -218,3 +218,58 @@ def test_capabilities_mention_drawing_only_where_enabled(monkeypatch):
     monkeypatch.setattr(config, "IMAGE_CHAT_IDS", {CHAT_ID})
     assert "Малюю картинки" in describe_capabilities(CHAT_ID)
     assert "Малюю картинки" not in describe_capabilities(-1)
+
+
+# --- контекст для малювання ---
+
+@pytest.fixture
+def captured_plan(monkeypatch):
+    """Що саме бачить модель, яка готує опис і підпис."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    seen = {}
+    history = [HumanMessage(f"Учасник{i}: репліка про тему {i}") for i in range(80)]
+    history.append(AIMessage("я на Позняках не бував"))
+
+    class FakeHistory:
+        def __init__(self, chat_id, current_message_id, reply_to_id=None, **kw):
+            seen["reply_to_id"] = reply_to_id
+
+        @property
+        def messages(self):
+            return history
+
+    class FakeLLM:
+        async def ainvoke(self, messages):
+            seen["prompt"] = messages[-1].content
+            seen["system"] = messages[0].content
+            return draw.DrawPlan(image_prompt="x", caption="y")
+
+    async def fake_db_call(func, *a, **k):
+        return func(*a, **k)
+
+    monkeypatch.setattr(draw, "ChatContextHistory", FakeHistory)
+    monkeypatch.setattr(draw, "get_structured_llm", lambda *a, **k: FakeLLM())
+    monkeypatch.setattr(draw, "db_call", fake_db_call)
+    return seen
+
+
+async def test_plan_sees_wide_background_not_just_last_lines(captured_plan):
+    """На «як ти бачиш наш чат» 8 останніх реплік мало — картинка чіплялась за них."""
+    await draw.plan_drawing(FakeMsg("ботяндра, намалюй, як ти бачиш наш чат"), "намалюй чат", False)
+    prompt = captured_plan["prompt"]
+    assert "Учасник21: репліка про тему 21" in prompt, "60 останніх, а не 8"
+    assert "Учасник20:" not in prompt
+    assert "Ботяндра: я на Позняках" in prompt
+    assert "УСЬОГО фону" in captured_plan["system"]
+
+
+async def test_plan_gets_replied_summary_in_full_plus_background(captured_plan):
+    summary = "Підсумок дня: " + "тема " * 500
+    reply_to = NS(message_id=40, text=summary, caption=None, from_user=NS(full_name="PanBot"))
+    msg = FakeMsg("ботяндра, намалюй чат за цим самарі", reply_to=reply_to)
+    await draw.plan_drawing(msg, msg.text, False)
+    prompt = captured_plan["prompt"]
+    assert captured_plan["reply_to_id"] is None, "фон чату — і для реплаю"
+    assert "ПОВІДОМЛЕННЯ, НА ЯКЕ ВІДПОВІДАЄ ПРОХАННЯ:\nPanBot: Підсумок дня:" in prompt
+    assert len(summary) > 600 and summary[:2000] in prompt, "самарі не обрізане до 600"
