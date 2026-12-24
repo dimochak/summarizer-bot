@@ -231,17 +231,19 @@ ANON_ADMIN_POST = Message(
 )
 
 
-async def test_anonymous_admin_post_cannot_be_saved():
+async def test_anonymous_admin_post_cannot_be_saved_and_says_so():
     msg, bot = FakeMsg(ANON_ADMIN_POST), FakeBot()
     await run(msg, bot)
-    assert bot.copied == [] and msg.replies == [] and msg.reactions == []
+    assert bot.copied == [] and msg.reactions == []
+    assert msg.replies == [save_mod.ANON_ADMIN_TEXT], "прямо в чат, а не мовчки"
+    assert "адмін" not in msg.replies[0], "без наголосу, що це адмін"
 
 
-async def test_anonymous_admin_post_ignored_for_lottery_users_too(lottery):
+async def test_anonymous_admin_post_no_lottery_for_lottery_users(lottery):
     lottery["roll"] = 0.99
     msg = FakeMsg(ANON_ADMIN_POST)
     await run(msg, FakeBot())
-    assert msg.replies == [], "на пост анонімного адміна — ні картинки, ні глузування"
+    assert msg.replies == [save_mod.ANON_ADMIN_TEXT], "без глузування лотереї"
 
 
 # --- альбом: усі фото одним повідомленням ---
