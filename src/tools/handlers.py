@@ -23,7 +23,13 @@ from src.tools.db import (
     set_custom_role
 )
 from src.agent.graph import format_context, gather_facts
-from src.draw.handler import handle_draw, is_draw_request
+from src.draw.handler import (
+    handle_draw,
+    has_image,
+    is_draw_request,
+    is_edit_request,
+    previous_drawing,
+)
 from src.panbot.engine.core import PanBotEngine
 from src.panbot.engine.summary import SummaryEngine
 from src.panbot.helpers import (
@@ -285,9 +291,17 @@ async def _panbot_reply(msg: Message, chat: Chat) -> bool:
 
     # «Ботяндра, намалюй…» — окремий шлях: відповідь картинкою, свої ліміти.
     # Класифікатор тут не питаємо: прохання намалювати — завжди виклик.
-    if chat.id in config.IMAGE_CHAT_IDS and is_draw_request(msg.text or msg.caption):
-        await handle_draw(msg)
-        return True
+    # З картинкою (своєю чи в реплаї, зокрема на малюнок бота) — правка навіть
+    # без «намалюй»: «прибери фон», «а тепер з котом». Питання про картинку
+    # («що тут написано?») класифікатор лишає звичайній відповіді.
+    if chat.id in config.IMAGE_CHAT_IDS:
+        text = msg.text or msg.caption
+        explicit = is_draw_request(text)
+        if explicit or has_image(msg):
+            previous = await previous_drawing(msg)
+            if explicit or await is_edit_request(msg, previous):
+                await handle_draw(msg, previous=previous)
+                return True
 
     if not reply_decision.reply:
         # Замість текстової «іронічної відмови» — лише реакція. Готові
