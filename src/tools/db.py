@@ -691,6 +691,18 @@ def is_bot_message(chat_id: int, message_id: int) -> bool:
         row = cur.fetchone()
         return row is not None and row["user_id"] == config.BOT_USER_ID
 
+def get_bot_drawing(chat_id: int, message_id: int) -> str | None:
+    """Запис про малюнок бота («[намалював: опис] підпис») або None, якщо це не малюнок."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT text FROM messages
+               WHERE chat_id=%s AND message_id=%s AND user_id=%s AND text LIKE %s""",
+            (chat_id, message_id, config.BOT_USER_ID, "[намалював:%"),
+        )
+        row = cur.fetchone()
+        return row["text"] if row else None
+
+
 def upsert_photo_message(
     chat_id: int,
     message_id: int,

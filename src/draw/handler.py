@@ -27,7 +27,13 @@ from src.core.llm import get_structured_llm
 from src.draw.faces import MAX_INPUT_IMAGES, Person, resolve_people
 from src.panbot.history.manager import ChatContextHistory
 from src.panbot.vision import find_image
-from src.tools.db import add_message, claim_image_slot, db_call, release_image_slot
+from src.tools.db import (
+    add_message,
+    claim_image_slot,
+    db_call,
+    get_bot_drawing,
+    release_image_slot,
+)
 from src.tools.utils import utc_ts
 
 # Дієслово-прохання, а не будь-яка згадка: «я вчора малював» — не запит.
@@ -74,6 +80,10 @@ PLAN_SYSTEM = """Ти — ботяндра, дотепний українськ�
    - Тем, яких немає ні в проханні, ні в контексті, не вигадуй.
    Додай стиль, композицію, настрій. Якщо стиль не задано — обери доречний сам.
    Якщо є вхідне фото — опиши, як саме його змінити, а не що на ньому вже є.
+   Якщо просять змінити фото чи ТВІЙ ПОПЕРЕДНІЙ МАЛЮНОК («прибери фон», «зроби вечір»,
+   «а тепер з котом») — image_prompt має зберегти все, крім того, що просять змінити:
+   ту саму сцену, людей, стиль і композицію. Почни з «Edit the input image:».
+   Якщо ж просять перемалювати фото в іншому стилі — тоді змінюй стиль.
    ЛЮДИ. Тобі дають список учасників, на яких вказує прохання, з мітками F1, F2…
    - «є фото обличчя»: якщо людина справді має бути на картинці, називай її в image_prompt
      лише міткою (F1, F2) — генератор отримає її обличчя окремо — і додай мітку в faces.
@@ -91,6 +101,22 @@ PLAN_SYSTEM = """Ти — ботяндра, дотепний українськ�
    прихована, — можна іронічно про це згадати. Тегів @ у підписі не став.
    Про себе — у чоловічому роді. Не переказуй image_prompt.
 3. faces — мітки людей з фото обличчя, які справді є на картинці (не більше {max_faces}).
+"""
+
+
+class EditIntent(BaseModel):
+    edit: bool = Field(description="True — людина просить змінити чи перемалювати картинку")
+
+
+EDIT_SYSTEM = """Людина звертається до чат-бота з картинкою: надіслала її з підписом,
+відповіла на чиєсь фото або на картинку, яку намалював сам бот.
+Визнач, чи просить вона ЗМІНИТИ саму картинку: щось додати, прибрати, замінити, виправити,
+змінити стиль, настрій, колір, ракурс, перемалювати чи зробити ще варіант. Прохання може бути
+неявним, без дієслова «намалюй»: «прибери людей з фону», «зроби чорно-білим», «а тепер з котом»,
+«а вночі?», «те саме, але в аніме», «ще раз», «додай йому корону».
+НЕ прохання змінити: питання про картинку, прохання описати, прочитати текст, оцінити, пояснити
+мем, коментар, сміх, подяка («що тут написано?», «хто це?», «оціни», «ахаха топ», «дякую»,
+«чого в нього три руки?»). У сумнівних випадках — false.
 """
 
 
@@ -115,6 +141,48 @@ def _openai() -> AsyncOpenAI:
 
 def is_draw_request(text: str | None) -> bool:
     return bool(text and DRAW_PATTERN.search(text))
+
+
+async def previous_drawing(message: Message) -> str | None:
+    """Якщо людина відповідає на малюнок бота — його запис з історії, інакше None."""
+    reply = message.reply_to_message
+    if reply is None or not reply.photo or reply.from_user is None:
+        return None
+    if reply.from_user.id != config.BOT_USER_ID:
+        return None
+    try:
+        return await db_call(get_bot_drawing, message.chat.id, reply.message_id)
+    except Exception as e:
+        config.log.warning(f"Draw: не вдалось знайти попередній малюнок: {e!r}")
+        return None
+
+
+def has_image(message: Message) -> bool:
+    """Чи є в повідомленні чи в реплаї картинка, яку можна перемалювати."""
+    return find_image(message) is not None
+
+
+async def is_edit_request(message: Message, previous: str | None = None) -> bool:
+    """Чи просить людина змінити картинку — без слова «намалюй».
+
+    Питаємо лише, коли бота кличуть з картинкою: таких звернень кілька на день,
+    а регулярка «прибери фон» від «що тут написано?» не відрізнить. Дешева
+    модель правил. Будь-який збій — «ні», тоді бот просто відповість текстом.
+    previous — запис про малюнок бота, якщо відповідають на нього."""
+    text = message.text or message.caption or ""
+    if not text.strip():
+        return False
+    what = f"малюнок бота: {previous[:500]}" if previous else "фото з чату"
+    try:
+        llm = get_structured_llm(EditIntent, chat_id=message.chat.id, purpose="rules")
+        result = await llm.ainvoke([
+            SystemMessage(content=EDIT_SYSTEM),
+            HumanMessage(content=f"КАРТИНКА: {what}\n\nЩО КАЖЕ ЛЮДИНА: {text}"),
+        ])
+        return bool(result.edit)
+    except Exception as e:
+        config.log.warning(f"Draw: не вдалось визначити, чи це правка малюнка: {e!r}")
+        return False
 
 
 def _today() -> str:
@@ -163,7 +231,11 @@ def _people_block(people: list[Person]) -> str:
 
 
 async def plan_drawing(
-    message: Message, user_text: str, has_photo: bool, people: list[Person] = ()
+    message: Message,
+    user_text: str,
+    has_photo: bool,
+    people: list[Person] = (),
+    previous: str | None = None,
 ) -> DrawPlan:
     # Фон чату беремо завжди, навіть для реплаю: інакше на «намалюй чат за
     # цим самарі» модель бачила б лише самарі без живої розмови.
@@ -185,7 +257,12 @@ async def plan_drawing(
     if people:
         parts.append(f"ЛЮДИ, НА ЯКИХ ВКАЗУЄ ПРОХАННЯ:\n{_people_block(people)}")
     parts.append(f"ПРОХАННЯ від {author}:\n{user_text}")
-    if has_photo:
+    if previous and has_photo:
+        parts.append(
+            "ЦЕ ТВІЙ ПОПЕРЕДНІЙ МАЛЮНОК (додано як фото), його треба змінити. "
+            f"Що на ньому було:\n{previous}"
+        )
+    elif has_photo:
         parts.append("До прохання додано фото — його треба перемалювати/змінити.")
     max_faces = MAX_INPUT_IMAGES - (1 if has_photo else 0)
     llm = get_structured_llm(DrawPlan, chat_id=message.chat.id, purpose="chat")
@@ -273,8 +350,10 @@ def _is_moderation_block(e: BadRequestError) -> bool:
     return code in ("moderation_blocked", "content_policy_violation") or "safety" in text
 
 
-async def handle_draw(message: Message) -> None:
-    """Малює на прохання. Усе — відповіддю в чат; винятків назовні не кидає."""
+async def handle_draw(message: Message, previous: str | None = None) -> None:
+    """Малює на прохання. Усе — відповіддю в чат; винятків назовні не кидає.
+
+    previous — запис про малюнок бота, на який відповідають: тоді це правка."""
     chat_id = message.chat.id
     user_id = message.from_user.id if message.from_user else 0
     user_text = message.text or message.caption or ""
@@ -302,7 +381,7 @@ async def handle_draw(message: Message) -> None:
             config.log.warning(f"Draw: не вдалось визначити людей: {e!r}")
             people = []
         has_photo = photo is not None
-        plan = await plan_drawing(message, user_text, has_photo, people)
+        plan = await plan_drawing(message, user_text, has_photo, people, previous)
         faces = pick_faces(plan, people, has_photo)
         prompt = faces_prompt(plan.image_prompt, faces, has_photo)
         image, usage = await render(prompt, photo, [p.face for _, p in faces])
@@ -330,7 +409,7 @@ async def handle_draw(message: Message) -> None:
         caption=html.escape(caption)[:CAPTION_LIMIT],
         parse_mode=ParseMode.HTML,
     )
-    kind = "перемальовка" if photo else "з нуля"
+    kind = "правка свого малюнка" if previous and photo else "перемальовка" if photo else "з нуля"
     config.log.info(
         f"Draw: картинка в чаті {chat_id} ({kind}, облич: {len(faces)}), {_usage_usd(usage)}"
     )

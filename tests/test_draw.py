@@ -104,8 +104,9 @@ def env(monkeypatch):
     state["people"] = []
     state["plan_faces"] = []
 
-    async def fake_plan(message, user_text, has_photo, people=()):
+    async def fake_plan(message, user_text, has_photo, people=(), previous=None):
         state["planned"].append((user_text, has_photo))
+        state["previous"] = previous
         state["plan_people"] = list(people)
         return draw.DrawPlan(image_prompt="A cat on a Kyiv embankment, illustration",
                              caption="Ось тобі кіт. Не дякуй <3", faces=state["plan_faces"])
@@ -201,7 +202,7 @@ async def test_panbot_routes_draw_only_where_enabled(monkeypatch, enabled, drawn
 
     calls = []
 
-    async def fake_draw(msg):
+    async def fake_draw(msg, previous=None):
         calls.append(msg)
 
     async def decision(msg):
@@ -307,3 +308,141 @@ async def test_draws_without_faces_if_people_lookup_fails(env, monkeypatch):
     msg = FakeMsg()
     await draw.handle_draw(msg)
     assert env["images"].calls[0][0] == "generate" and msg.photos
+
+
+# --- правка власного малюнка без «намалюй» ---
+
+PREVIOUS = "[намалював: A cat on a Kyiv embankment] Ось тобі кіт."
+
+
+def bot_drawing_reply(text):
+    reply = NS(message_id=51, photo=[NS(file_id="x")], from_user=NS(id=777, is_bot=True),
+               text=None, caption="Ось тобі кіт.")
+    return FakeMsg(text, reply_to=reply)
+
+
+@pytest.fixture
+def routing(monkeypatch):
+    import src.tools.handlers as handlers_mod
+    from src.panbot.models import ReplyDecision
+
+    state = {"drawn": [], "asked": [], "edit": True, "previous": PREVIOUS}
+
+    async def fake_draw(msg, previous=None):
+        state["drawn"].append(previous)
+
+    async def decision(msg):
+        return ReplyDecision(reply=True)
+
+    async def fake_previous(msg):
+        return state["previous"] if msg.reply_to_message else None
+
+    async def fake_edit(msg, previous):
+        state["asked"].append(msg.text)
+        return state["edit"]
+
+    async def fake_respond(msg):
+        # Звичайна текстова відповідь: фіксуємо й зупиняємось (обробник ловить збій сам).
+        state["text_reply"] = msg.text
+        raise RuntimeError("stop: далі вже не про малювання")
+
+    monkeypatch.setattr(config, "IMAGE_CHAT_IDS", {CHAT_ID})
+    monkeypatch.setattr(handlers_mod, "handle_draw", fake_draw)
+    monkeypatch.setattr(handlers_mod, "should_reply_with_agent", decision)
+    monkeypatch.setattr(handlers_mod, "previous_drawing", fake_previous)
+    monkeypatch.setattr(handlers_mod, "is_edit_request", fake_edit)
+    monkeypatch.setattr(handlers_mod, "_respond_with_progress", fake_respond)
+    # Картинка — у реплаї (фото людини чи малюнок бота) або в самому повідомленні.
+    monkeypatch.setattr(handlers_mod, "has_image", lambda m: bool(
+        getattr(m, "photo", None) or getattr(m.reply_to_message, "photo", None)))
+    state["mod"] = handlers_mod
+    return state
+
+
+async def test_implicit_edit_of_bot_drawing_redraws(routing):
+    msg = bot_drawing_reply("а тепер з котом у шапці")
+    assert await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID)) is True
+    assert routing["drawn"] == [PREVIOUS], "правка — з записом про попередній малюнок"
+
+
+async def test_comment_on_bot_drawing_is_not_an_edit(routing):
+    routing["edit"] = False
+    msg = bot_drawing_reply("ахаха топ")
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert routing["drawn"] == [] and routing["asked"] == ["ахаха топ"]
+    assert routing["text_reply"] == "ахаха топ", "звичайна текстова відповідь"
+
+
+async def test_explicit_draw_in_reply_to_drawing_skips_classifier(routing):
+    msg = bot_drawing_reply("ботяндра, перемалюй як Мурашко")
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert routing["drawn"] == [PREVIOUS] and routing["asked"] == []
+
+
+async def test_without_any_picture_classifier_is_not_asked(routing):
+    text_msg = NS(message_id=9, photo=None, from_user=NS(id=5, is_bot=False), text="ну", caption=None)
+    msg = FakeMsg("ботяндра, а тепер з котом", reply_to=text_msg)
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert routing["asked"] == [] and routing["drawn"] == []
+    assert routing["text_reply"] == "ботяндра, а тепер з котом", "звичайна текстова відповідь"
+
+
+async def test_implicit_edit_of_someones_photo(routing):
+    """«ботяндра, прибери людей з фону» у відповідь на фото учасника — правка без «намалюй»."""
+    routing["previous"] = None
+    human_photo = NS(message_id=9, photo=[NS(file_id="x")], from_user=NS(id=5, is_bot=False))
+    msg = FakeMsg("ботяндра, прибери людей з фону", reply_to=human_photo)
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert routing["asked"] == ["ботяндра, прибери людей з фону"]
+    assert routing["drawn"] == [None], "не малюнок бота — без попереднього запису"
+
+
+async def test_question_about_photo_stays_text_answer(routing):
+    routing["previous"], routing["edit"] = None, False
+    human_photo = NS(message_id=9, photo=[NS(file_id="x")], from_user=NS(id=5, is_bot=False))
+    msg = FakeMsg("ботяндра, що тут написано?", reply_to=human_photo)
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert routing["drawn"] == [] and routing["text_reply"] == "ботяндра, що тут написано?"
+
+
+async def test_own_photo_with_caption_edit(routing):
+    routing["previous"] = None
+    msg = FakeMsg(None, photo=[NS(file_id="mine")])
+    msg.caption = "ботяндра, зроби чорно-білим"
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert len(routing["asked"]) == 1, "класифікатор питали про підпис до власного фото"
+    assert routing["drawn"] == [None]
+
+
+async def test_previous_drawing_only_for_bot_photos(monkeypatch):
+    async def fake_db_call(func, chat_id, message_id):
+        assert func.__name__ == "get_bot_drawing"
+        return PREVIOUS
+
+    monkeypatch.setattr(draw, "db_call", fake_db_call)
+    monkeypatch.setattr(config, "BOT_USER_ID", 777)
+    assert await draw.previous_drawing(bot_drawing_reply("а з котом")) == PREVIOUS
+    human_photo = NS(message_id=9, photo=[NS(file_id="x")], from_user=NS(id=5))
+    assert await draw.previous_drawing(FakeMsg("а з котом", reply_to=human_photo)) is None
+    bot_text = NS(message_id=9, photo=None, from_user=NS(id=777))
+    assert await draw.previous_drawing(FakeMsg("а з котом", reply_to=bot_text)) is None
+    assert await draw.previous_drawing(FakeMsg("а з котом")) is None
+
+
+async def test_edit_classifier_failure_means_no(monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("llm down")
+
+    monkeypatch.setattr(draw, "get_structured_llm", broken)
+    assert await draw.is_edit_request(bot_drawing_reply("а з котом"), PREVIOUS) is False
+
+
+async def test_edit_passes_previous_to_planner_and_redraws_bot_image(env, monkeypatch):
+    async def fake_photo(message):
+        return b"bot-png"
+
+    monkeypatch.setattr(draw, "_photo_bytes", fake_photo)
+    await draw.handle_draw(bot_drawing_reply("а тепер вночі"), previous=PREVIOUS)
+    kind, kwargs = env["images"].calls[0]
+    assert kind == "edit" and kwargs["image"][1] == b"bot-png"
+    assert env["previous"] == PREVIOUS

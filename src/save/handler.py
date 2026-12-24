@@ -36,6 +36,12 @@ BLOCKED_AUTHOR_IDS = {1087968824}
 # Статична: ні виграш, ні програш її не змінюють.
 LOTTERY_CHANCE = 46
 
+# Не наголошуємо, що це адмін: для чату — просто автор, з якого не зберігаємо.
+ANON_ADMIN_TEXT = (
+    "Не збережу: від цього користувача не можна зберігати медіа. "
+    "Попроси автора скинути від свого імені."
+)
+
 LOTTERY_LOSE_PHRASES = [
     "Ха! Не цього разу 🎲 Ти в особливому списку: save для тебе спрацьовує з імовірністю {chance}%. Пробуй ще.",
     "Барабан крутиться… сектор «Пусто»! Картинка лишається в чаті, а ти — з носом. Твій шанс — {chance}%, і так буде завжди.",
@@ -96,6 +102,8 @@ async def on_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     author = getattr(target, "from_user", None)
     if author is not None and author.id in BLOCKED_AUTHOR_IDS:
         config.log.info(f"Save: пост анонімного адміна в чаті {chat.id} — не зберігаємо")
+        # Мовчки ігнорувати — виглядає як збій: людина не розуміє, чому нічого не прийшло.
+        await msg.reply_text(ANON_ADMIN_TEXT)
         return
 
     if user.id in config.SAVE_LOTTERY_USER_IDS and _roll() * 100 >= LOTTERY_CHANCE:
