@@ -22,7 +22,7 @@ def get_quoted_block(message) -> str:
 def get_traits_block(user_id) -> str:
     """Профіль співрозмовника для промпту — лише дані.
 
-    Як їх використовувати, каже system.j2: правила тону залежать від ролі й
+    Як їх використовувати, каже context.j2: правила тону залежать від ролі й
     того, чи це Творець, а цього тут не видно.
     """
     traits = get_user_traits(user_id) if user_id else None

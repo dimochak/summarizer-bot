@@ -40,6 +40,13 @@ rather than the whole chat. Daily limit: 10 requests per user.
 Before the tool agent (web search, weather, chat history), the Decisions API decides in
 ~0.2–0.9 s whether tools are needed at all; on a week of real calls the agent was skipped
 for ~2/3 of them (`AGENT_GATE_THRESHOLD`). If the Decisions API fails, the agent runs as before.
+The reply request is built for OpenAI prompt caching: the fixed part (persona, rules,
+capabilities) comes first, then chat history, then everything specific to this message
+(profile, quote, facts, rule, creator flag). History background is frozen in a ~16k-token
+chunk that stays unchanged until ~6k tokens of newer messages pile up after it, so
+consecutive replies read it from cache at 5% of the input price. On real calls this cut
+the reply cost by ~60%. Each reply logs its tokens and cost:
+`PanBotEngine gpt-6.2-sol: in 15382 (кеш: читання 14537, запис 0), out 42, ≈$0.0033`.
 
 **Pictures.** Call the bot in a reply to a photo, or in the photo's own caption
 ("ботяндра, що тут написано?"), and it sees the picture: reads text from screenshots,
@@ -173,6 +180,9 @@ TZ=Europe/Kyiv
 # Models
 OPENAI_MODEL_NAME=gpt-6.2-sol
 OPENAI_REASONING_EFFORT=low  # all OpenAI calls except rules; empty — model default (gpt-6.2-sol rejects "none")
+EXPLICIT_CACHE_MODELS=gpt-6.2-sol,gpt-6.1-terra  # models that accept explicit cache breakpoints
+HISTORY_FROZEN_TOKENS=16000  # frozen (cached) chunk of chat background
+HISTORY_TAIL_TOKENS=6000     # newer messages after it before re-freezing
 GEMINI_MODEL_NAME=gemini-2.5-flash
 # A cheaper model used solely for the "should I reply?" decision
 REPLY_DECISION_OPENAI_MODEL_NAME=

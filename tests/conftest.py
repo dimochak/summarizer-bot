@@ -78,3 +78,13 @@ def no_real_decisions(monkeypatch):
         raise RuntimeError("Decisions API у тестах вимкнений — замокай decide")
 
     monkeypatch.setattr(decisions_mod, "decide", _unavailable)
+
+
+@pytest.fixture(autouse=True)
+def fresh_frozen_history():
+    """Межі замороженої історії живуть у пам'яті процесу — між тестами не тягнемо."""
+    import src.panbot.history.manager as history_mod
+
+    history_mod._frozen.clear()
+    yield
+    history_mod._frozen.clear()

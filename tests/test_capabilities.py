@@ -3,7 +3,7 @@ import pytest
 
 import src.panbot.capabilities as caps
 import src.tools.config as config
-from src.panbot.prompts.factory import get_chat_prompt
+from src.panbot.prompts.factory import render_context, render_human, render_static
 
 CHAT = -100500
 
@@ -48,25 +48,31 @@ def test_web_search_only_with_openai(bare_chat, monkeypatch):
     assert "інтернеті" not in caps.describe_capabilities(CHAT)
 
 
-def _render(**overrides):
-    values = {"quoted_block": "", "traits_block": "", "custom_role": "", "is_creator": False,
-              "facts_block": "", "capabilities": "- вмію щось", "history": [],
-              "user_name": "Микола", "user_message": "привіт",
-              "has_image": False, "image_from_reply": False, "rule_block": "", **overrides}
-    return get_chat_prompt().format_messages(**values)
+def _prompt(**overrides) -> tuple[str, str, str]:
+    """(незмінна частина, змінна частина, поточне повідомлення) — як їх бачить модель."""
+    v = {"quoted_block": "", "traits_block": "", "custom_role": "", "is_creator": False,
+         "facts_block": "", "capabilities": "- вмію щось", "user_name": "Микола",
+         "user_message": "привіт", "has_image": False, "image_from_reply": False,
+         "rule_block": "", **overrides}
+    static = render_static(v["custom_role"], v["capabilities"])
+    context = render_context(is_creator=v["is_creator"], custom_role=v["custom_role"],
+                             rule_block=v["rule_block"], facts_block=v["facts_block"],
+                             quoted_block=v["quoted_block"], traits_block=v["traits_block"])
+    human = render_human(v["user_name"], v["user_message"], v["has_image"], v["image_from_reply"])
+    return static, context, human
 
 
 @pytest.mark.parametrize("custom_role", ["", "помічник"])
 def test_identity_and_capabilities_in_prompt_even_with_custom_role(custom_role):
     """Кастомна роль змінює стиль, але не те, хто бот і що він уміє."""
-    system = _render(custom_role=custom_role)[0].content
+    system = _prompt(custom_role=custom_role)[0]
     assert "Тебе звуть Ботяндра" in system
     assert "передай X" in system, "пряма заборона ролі посередника"
     assert "- вмію щось" in system
 
 
 def test_current_message_addressed_to_bot_directly():
-    human = _render()[-1].content
+    human = _prompt()[2]
     assert human.startswith("Тобі пише Микола")
     assert "Користувач Микола написав" not in human
 
@@ -75,14 +81,14 @@ def test_current_message_addressed_to_bot_directly():
 def test_short_answers_by_default_even_with_custom_role(custom_role):
     """За місяць медіана відповіді — 313 символів, кожна десята довша за 950,
     а люди самі дописували «одним словом» і «без зайвих слів»."""
-    system = _render(custom_role=custom_role)[0].content
+    system = _prompt(custom_role=custom_role)[0]
     assert "1–3 реченнями" in system
     assert "дотримуйся його точно" in system, "формат від користувача має пріоритет"
 
 
 def test_sources_rule_only_when_there_are_facts():
-    without = _render()[0].content
-    with_facts = _render(facts_block="НБУ продав $1,46 млрд. https://bank.gov.ua/x")[0].content
+    without = "\n".join(_prompt()[:2])
+    with_facts = "\n".join(_prompt(facts_block="НБУ продав $1,46 млрд. https://bank.gov.ua/x")[:2])
     assert "найвагоміші посилання" not in without
     assert "найвагоміші посилання" in with_facts
     assert "https://bank.gov.ua/x" in with_facts
