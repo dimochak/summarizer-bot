@@ -62,6 +62,7 @@ AGENT_GATE_THRESHOLD = float(os.getenv("AGENT_GATE_THRESHOLD", "0.25"))
 # реальних повідомленнях чату, див. src/rules/matcher.py).
 RULES_MIN_PROBABILITY = float(os.getenv("RULES_MIN_PROBABILITY", "0.35"))
 EDIT_MIN_PROBABILITY = float(os.getenv("EDIT_MIN_PROBABILITY", "0.5"))
+DRAW_MIN_PROBABILITY = float(os.getenv("DRAW_MIN_PROBABILITY", "0.5"))
 
 # Правила автономних реакцій: фільтр біжить на багатьох повідомленнях, тож
 # потрібна швидка й дешева модель, а не основна.
@@ -300,7 +301,7 @@ log.info(f"AGENT_GEMINI_MODEL_NAME={AGENT_GEMINI_MODEL_NAME}")
 log.info(f"AGENT_MAX_STEPS={AGENT_MAX_STEPS}")
 log.info(
     f"DECISIONS: model={DECISIONS_MODEL}, agent_gate>={AGENT_GATE_THRESHOLD}, "
-    f"rules>={RULES_MIN_PROBABILITY}, edit>={EDIT_MIN_PROBABILITY}"
+    f"rules>={RULES_MIN_PROBABILITY}, edit>={EDIT_MIN_PROBABILITY}, draw>={DRAW_MIN_PROBABILITY}"
 )
 log.info(
     f"RULES: openai={RULES_OPENAI_MODEL_NAME}, gemini={RULES_GEMINI_MODEL_NAME}, "

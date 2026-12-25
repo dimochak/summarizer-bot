@@ -224,6 +224,7 @@ DECISIONS_TIMEOUT=5
 AGENT_GATE_THRESHOLD=0.25   # call the tool agent only if p(needs tools) >= this
 RULES_MIN_PROBABILITY=0.35  # a rule fires at this probability
 EDIT_MIN_PROBABILITY=0.5    # "change this picture" without «намалюй»
+DRAW_MIN_PROBABILITY=0.5    # "draw" asked without the imperative («можеш намалювати…?»)
 
 # Autonomous rules (set from the chat by the creator)
 RULES_OPENAI_MODEL_NAME=gpt-5.4-nano  # parsing new rules only

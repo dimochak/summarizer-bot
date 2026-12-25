@@ -26,6 +26,7 @@ from src.agent.graph import format_context, gather_facts, needs_tools
 from src.draw.handler import (
     handle_draw,
     has_image,
+    is_draw_ask,
     is_draw_request,
     is_edit_request,
     previous_drawing,
@@ -297,14 +298,22 @@ async def _panbot_reply(msg: Message, chat: Chat) -> bool:
     # З картинкою (своєю чи в реплаї, зокрема на малюнок бота) — правка навіть
     # без «намалюй»: «прибери фон», «а тепер з котом». Питання про картинку
     # («що тут написано?») класифікатор лишає звичайній відповіді.
+    # Без наказової форми («можеш намалювати…», «зроби картинку») вирішує
+    # Decisions — лише коли в тексті є слово про картинку.
     if chat.id in config.IMAGE_CHAT_IDS:
         text = msg.text or msg.caption
-        explicit = is_draw_request(text)
-        if explicit or has_image(msg):
+        draw = is_draw_request(text)
+        previous = None
+        if not draw and has_image(msg):
             previous = await previous_drawing(msg)
-            if explicit or await is_edit_request(msg, previous):
-                await handle_draw(msg, previous=previous)
-                return True
+            draw = await is_edit_request(msg, previous)
+        if not draw:
+            draw = await is_draw_ask(text)
+        if draw:
+            if previous is None and has_image(msg):
+                previous = await previous_drawing(msg)
+            await handle_draw(msg, previous=previous)
+            return True
 
     if not reply_decision.reply:
         # Замість текстової «іронічної відмови» — лише реакція. Готові
