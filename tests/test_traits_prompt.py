@@ -1,8 +1,8 @@
-"""Профіль співрозмовника в промпті: дані з helpers, правила — у system.j2."""
+"""Профіль співрозмовника в промпті: дані з helpers, правила — у context.j2."""
 import pytest
 
 import src.panbot.helpers as helpers
-from src.panbot.prompts.factory import get_chat_prompt
+from src.panbot.prompts.factory import render_context, render_human, render_static
 
 PROFILE = {
     "summary": "Дотепна учасниця, пише коротко",
@@ -12,12 +12,24 @@ PROFILE = {
 }
 
 
-def _system(**overrides):
-    values = {"quoted_block": "", "traits_block": "", "custom_role": "", "is_creator": False,
-              "facts_block": "", "capabilities": "- вмію щось", "history": [],
-              "user_name": "Оля", "user_message": "привіт",
-              "has_image": False, "image_from_reply": False, "rule_block": "", **overrides}
-    return get_chat_prompt().format_messages(**values)[0].content
+def _prompt(**overrides) -> tuple[str, str, str]:
+    """(незмінна частина, змінна частина, поточне повідомлення) — як їх бачить модель."""
+    v = {"quoted_block": "", "traits_block": "", "custom_role": "", "is_creator": False,
+         "facts_block": "", "capabilities": "- вмію щось", "user_name": "Микола",
+         "user_message": "привіт", "has_image": False, "image_from_reply": False,
+         "rule_block": "", **overrides}
+    static = render_static(v["custom_role"], v["capabilities"])
+    context = render_context(is_creator=v["is_creator"], custom_role=v["custom_role"],
+                             rule_block=v["rule_block"], facts_block=v["facts_block"],
+                             quoted_block=v["quoted_block"], traits_block=v["traits_block"])
+    human = render_human(v["user_name"], v["user_message"], v["has_image"], v["image_from_reply"])
+    return static, context, human
+
+
+def _system(**overrides) -> str:
+    """Усі інструкції моделі разом: незмінна частина й змінна."""
+    static, context, _ = _prompt(**overrides)
+    return static + "\n" + context
 
 
 def test_block_renders_readable_scores(monkeypatch):

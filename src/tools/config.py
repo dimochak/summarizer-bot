@@ -32,6 +32,24 @@ TRAITS_MODEL_NAME = os.getenv("TRAITS_LLM_MODEL", "")
 AGENT_OPENAI_MODEL_NAME = os.getenv("AGENT_OPENAI_MODEL_NAME", "")
 AGENT_GEMINI_MODEL_NAME = os.getenv("AGENT_GEMINI_MODEL_NAME", "")
 
+# Історія для відповіді: заморожений шматок фону + хвіст нових повідомлень
+# (src/panbot/history/manager.py). Заморожене кешується в OpenAI.
+HISTORY_FROZEN_TOKENS = int(os.getenv("HISTORY_FROZEN_TOKENS", "16000"))
+HISTORY_TAIL_TOKENS = int(os.getenv("HISTORY_TAIL_TOKENS", "6000"))
+
+# Ціни для оцінки вартості в лозі, $ за 1M токенів. Кешоване читання й запис —
+# множники від ціни вхідних токенів (gpt-6.2-sol: читання ×0.05, запис ×1.25).
+MODEL_PRICES = {
+    "gpt-6.2-sol": {"input": 2.0, "output": 10.0, "cache_read": 0.05, "cache_write": 1.25},
+    "gpt-6.1-terra": {"input": 1.0, "output": 5.0, "cache_read": 0.05, "cache_write": 1.25},
+}
+
+# Моделі, що приймають явні точки кешу (prompt_cache_breakpoint). Іншим
+# шлемо звичайний запит — вони відхилили б його з 400.
+EXPLICIT_CACHE_MODELS = {
+    m.strip() for m in os.getenv("EXPLICIT_CACHE_MODELS", "gpt-6.2-sol,gpt-6.1-terra").split(",") if m.strip()
+}
+
 # OpenAI Decisions API (gpt-6-luna): дешеві й швидкі рішення-фільтри —
 # чи кликати агента, чи спрацювало правило, чи просять змінити картинку.
 DECISIONS_MODEL = os.getenv("DECISIONS_MODEL", "gpt-6-luna")
