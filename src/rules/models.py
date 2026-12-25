@@ -52,9 +52,3 @@ class ParsedRule(BaseModel):
         default=None, description="Для reaction: який емодзі ставити"
     )
 
-
-class RuleMatch(BaseModel):
-    rule_id: int | None = Field(
-        description="Номер правила, умова якого справді виконана, або null"
-    )
-    reason: str = Field(description="Коротко чому — для логів")

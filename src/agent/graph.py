@@ -14,6 +14,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 
 import src.tools.config as config
+from src.core import decisions
 from src.agent.tools import build_tools
 from src.core.llm import get_llm, resolve_provider
 from src.panbot.vision import Image, with_image
@@ -161,6 +162,46 @@ def _agent_input(user_message: str, context: str) -> str:
         f"КОНТЕКСТ РОЗМОВИ (попередні повідомлення):\n{context}\n\n"
         f"ПОТОЧНЕ ПОВІДОМЛЕННЯ:\n{user_message}"
     )
+
+
+TOOLS_GATE_INSTRUCTIONS = (
+    "Інструменти чат-бота: пошук в інтернеті й читання сторінок за посиланням, прогноз погоди, "
+    "пошук в історії цього чату (хто що писав, що обговорювали за період), опис учасника за його "
+    "повідомленнями. Що потрібно, щоб відповісти на ПОТОЧНЕ повідомлення (з урахуванням контексту)?"
+)
+TOOLS_GATE_CHOICES = [
+    decisions.Choice(
+        "tools",
+        "Потрібні свіжі або зовнішні дані: інтернет, погода, ціни, курси, новини, результати, "
+        "вміст посилання, що писали в чаті раніше, опис учасника, факти про конкретну річ на фото.",
+    ),
+    decisions.Choice(
+        "chat_only",
+        "Досить загальних знань і розмови: привітання, жарт, образа, думка, порада, творчість, "
+        "арифметика, відповідь на щойно сказане.",
+    ),
+]
+
+
+async def needs_tools(user_message: str, context: str = "", image: Image | None = None) -> bool:
+    """Чи кликати агента з інструментами — рішення Decisions API за частку секунди.
+
+    Агент — окремий виклик основної моделі, і здебільшого він нічого не шукає.
+    Будь-який збій — «так»: краще зайвий виклик, ніж відповідь без фактів."""
+    try:
+        answer, = await decisions.decide(
+            decisions.text_input(
+                _agent_input(user_message, context), image.data_url if image else None
+            ),
+            [decisions.choice("route", TOOLS_GATE_INSTRUCTIONS, TOOLS_GATE_CHOICES)],
+        )
+    except Exception as e:
+        config.log.warning(f"Agent gate: Decisions недоступний, кличу агента: {e!r}")
+        return True
+    p = decisions.probability_of(answer, "tools")
+    needed = p >= config.AGENT_GATE_THRESHOLD
+    config.log.info(f"Agent gate: p(tools)={p:.2f} → {'агент' if needed else 'без агента'}")
+    return needed
 
 
 async def gather_facts(

@@ -22,6 +22,7 @@ from telegram import Message
 from telegram.constants import ChatAction, ParseMode
 
 import src.tools.config as config
+from src.core import decisions
 from src.agent.graph import format_context
 from src.core.llm import get_structured_llm
 from src.draw.faces import MAX_INPUT_IMAGES, Person, resolve_people
@@ -104,20 +105,15 @@ PLAN_SYSTEM = """Ти — ботяндра, дотепний українськ�
 """
 
 
-class EditIntent(BaseModel):
-    edit: bool = Field(description="True — людина просить змінити чи перемалювати картинку")
-
-
-EDIT_SYSTEM = """Людина звертається до чат-бота з картинкою: надіслала її з підписом,
+EDIT_INSTRUCTIONS = """Людина звертається до чат-бота з картинкою: надіслала її з підписом,
 відповіла на чиєсь фото або на картинку, яку намалював сам бот.
-Визнач, чи просить вона ЗМІНИТИ саму картинку: щось додати, прибрати, замінити, виправити,
+Твердження: людина просить ЗМІНИТИ саму картинку — щось додати, прибрати, замінити, виправити,
 змінити стиль, настрій, колір, ракурс, перемалювати чи зробити ще варіант. Прохання може бути
 неявним, без дієслова «намалюй»: «прибери людей з фону», «зроби чорно-білим», «а тепер з котом»,
 «а вночі?», «те саме, але в аніме», «ще раз», «додай йому корону».
-НЕ прохання змінити: питання про картинку, прохання описати, прочитати текст, оцінити, пояснити
-мем, коментар, сміх, подяка («що тут написано?», «хто це?», «оціни», «ахаха топ», «дякую»,
-«чого в нього три руки?»). У сумнівних випадках — false.
-"""
+Твердження хибне, якщо це питання про картинку, прохання описати, прочитати текст, оцінити,
+пояснити мем, коментар, сміх чи подяка («що тут написано?», «хто це?», «оціни», «ахаха топ»,
+«дякую», «чого в нього три руки?»)."""
 
 
 class DrawPlan(BaseModel):
@@ -165,24 +161,25 @@ def has_image(message: Message) -> bool:
 async def is_edit_request(message: Message, previous: str | None = None) -> bool:
     """Чи просить людина змінити картинку — без слова «намалюй».
 
-    Питаємо лише, коли бота кличуть з картинкою: таких звернень кілька на день,
-    а регулярка «прибери фон» від «що тут написано?» не відрізнить. Дешева
-    модель правил. Будь-який збій — «ні», тоді бот просто відповість текстом.
+    Питаємо Decisions API лише, коли бота кличуть з картинкою: регулярка
+    «прибери фон» від «що тут написано?» не відрізнить. Будь-який збій —
+    «ні», тоді бот просто відповість текстом.
     previous — запис про малюнок бота, якщо відповідають на нього."""
     text = message.text or message.caption or ""
     if not text.strip():
         return False
     what = f"малюнок бота: {previous[:500]}" if previous else "фото з чату"
     try:
-        llm = get_structured_llm(EditIntent, chat_id=message.chat.id, purpose="rules")
-        result = await llm.ainvoke([
-            SystemMessage(content=EDIT_SYSTEM),
-            HumanMessage(content=f"КАРТИНКА: {what}\n\nЩО КАЖЕ ЛЮДИНА: {text}"),
-        ])
-        return bool(result.edit)
+        answer, = await decisions.decide(
+            decisions.text_input(f"КАРТИНКА: {what}\n\nЩО КАЖЕ ЛЮДИНА: {text}"),
+            [decisions.predicate("edit", EDIT_INSTRUCTIONS)],
+        )
     except Exception as e:
-        config.log.warning(f"Draw: не вдалось визначити, чи це правка малюнка: {e!r}")
+        config.log.warning(f"Draw: не вдалось визначити, чи це правка картинки: {e!r}")
         return False
+    p = decisions.probability_of(answer)
+    config.log.info(f"Draw: p(правка)={p:.2f}")
+    return p >= config.EDIT_MIN_PROBABILITY
 
 
 def _today() -> str:

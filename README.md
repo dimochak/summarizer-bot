@@ -37,6 +37,9 @@ is decided by a separate LLM classifier; when it decides not to, the bot silentl
 it lists only the features enabled in that chat (built from config in
 `src/panbot/capabilities.py` — add a line there when adding a feature). Context is assembled from the reply thread
 rather than the whole chat. Daily limit: 10 requests per user.
+Before the tool agent (web search, weather, chat history), the Decisions API decides in
+~0.2–0.9 s whether tools are needed at all; on a week of real calls the agent was skipped
+for ~2/3 of them (`AGENT_GATE_THRESHOLD`). If the Decisions API fails, the agent runs as before.
 
 **Pictures.** Call the bot in a reply to a photo, or in the photo's own caption
 ("ботяндра, що тут написано?"), and it sees the picture: reads text from screenshots,
@@ -54,9 +57,10 @@ and an action — a reply in the bot's voice or just an emoji reaction. `бот�
 lists them, `ботяндра, видали правило 3` removes one. Only the creator can manage rules.
 
 Every other message goes through a cheap ladder: no LLM at all unless some rule could
-apply (author matches, not on cooldown, under the daily limit); then a fast model
-(`gpt-5.4-nano`, reasoning `low`; `gemini-3.5-flash-lite` for Gemini chats) decides in
-~1–2 s whether a rule really fired; only then the regular bot replies. Each rule fires at
+apply (author matches, not on cooldown, under the daily limit); then the OpenAI Decisions API
+(`gpt-6-luna`, probabilities instead of text, ~0.2 s) picks the most likely rule, which fires
+at probability ≥ 0.35 (tuned on 250 real chat messages); only then the regular bot replies.
+Parsing a new rule still uses `RULES_*_MODEL_NAME`. Each rule fires at
 most once an hour and 5 times a day; a per-chat ceiling caps cheap-model calls per day
 (`src/rules/`). Explicit calls never go through rules.
 
@@ -204,8 +208,15 @@ IMAGE_SIZE=1024x1024
 IMAGE_DAILY_LIMIT=2         # images per person per chat per day
 IMAGE_CHAT_DAILY_LIMIT=15   # images per chat per day (caps the month at ~$25)
 
+# OpenAI Decisions API — cheap filters answered with probabilities (src/core/decisions.py)
+DECISIONS_MODEL=gpt-6-luna
+DECISIONS_TIMEOUT=5
+AGENT_GATE_THRESHOLD=0.25   # call the tool agent only if p(needs tools) >= this
+RULES_MIN_PROBABILITY=0.35  # a rule fires at this probability
+EDIT_MIN_PROBABILITY=0.5    # "change this picture" without «намалюй»
+
 # Autonomous rules (set from the chat by the creator)
-RULES_OPENAI_MODEL_NAME=gpt-5.4-nano
+RULES_OPENAI_MODEL_NAME=gpt-5.4-nano  # parsing new rules only
 RULES_GEMINI_MODEL_NAME=gemini-3.5-flash-lite
 RULES_REASONING_EFFORT=low  # OpenAI only; empty — model default
 RULE_COOLDOWN_SECONDS=3600  # per rule

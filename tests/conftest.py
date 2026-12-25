@@ -65,3 +65,16 @@ def no_real_llm(monkeypatch):
         for method in ("_generate", "_agenerate", "_stream", "_astream"):
             if hasattr(client, method):
                 monkeypatch.setattr(client, method, _forbidden)
+
+
+@pytest.fixture(autouse=True)
+def no_real_decisions(monkeypatch):
+    """Decisions API у тестах недоступний: кожен фільтр має відпрацювати свій запасний шлях.
+
+    Тести, яким потрібна конкретна відповідь фільтра, підміняють decide самі."""
+    import src.core.decisions as decisions_mod
+
+    async def _unavailable(*args, **kwargs):
+        raise RuntimeError("Decisions API у тестах вимкнений — замокай decide")
+
+    monkeypatch.setattr(decisions_mod, "decide", _unavailable)

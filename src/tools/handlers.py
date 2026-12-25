@@ -22,7 +22,7 @@ from src.tools.db import (
     get_custom_role,
     set_custom_role
 )
-from src.agent.graph import format_context, gather_facts
+from src.agent.graph import format_context, gather_facts, needs_tools
 from src.draw.handler import (
     handle_draw,
     has_image,
@@ -244,9 +244,12 @@ async def get_panbot_response(message: Message) -> str:
         facts_block = ""
         if chat_id in config.AGENT_CHAT_IDS:
             try:
-                facts_block = await gather_facts(
-                    chat_id, user_message, image=image, context=format_context(history)
-                )
+                # Спершу дешеве рішення, чи агент узагалі потрібен: здебільшого ні.
+                context = format_context(history)
+                if await needs_tools(user_message, context, image):
+                    facts_block = await gather_facts(
+                        chat_id, user_message, image=image, context=context
+                    )
             except Exception as e:
                 # Агент — доповнення, а не умова відповіді: без фактів бот
                 # просто відповість як раніше.
