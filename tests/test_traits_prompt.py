@@ -55,12 +55,20 @@ def test_rules_appear_only_with_profile():
     assert "Токсичність людини НЕ віддзеркалюй" in system
 
 
-@pytest.mark.parametrize("override", [{"is_creator": True}, {"custom_role": "ввічливий помічник"}])
-def test_sharpness_rules_skip_creator_and_custom_role(override):
-    """Творцю сарказм заборонений, а роль сама задає тон — гостроту не чіпаємо."""
-    system = _system(traits_block="Опис: x", **override)
+def test_sharpness_rules_skip_creator():
+    """Творцю сарказм заборонений — гостроту за профілем не вмикаємо."""
+    system = _system(traits_block="Опис: x", is_creator=True)
     assert "Гострота:" not in system
     assert "Емодзі:" in system, "довжина й емодзі лишаються"
+
+
+@pytest.mark.parametrize("custom_role", ["", "помічник"])
+def test_sharpness_by_profile_is_default_even_with_custom_role(custom_role):
+    """Гострі підколки за профілем — за замовчуванням, і з кастомною роллю теж."""
+    system = _system(traits_block="Опис: x", custom_role=custom_role)
+    assert "Гострота: сарказм понад 0.7" in system
+    assert "Токсичність людини НЕ віддзеркалюй" in system
+    assert "ВИКЛЮЧНО цією роллю" not in system
 
 
 @pytest.mark.parametrize("custom_role", ["", "помічник"])
