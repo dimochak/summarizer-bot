@@ -216,7 +216,7 @@ IMAGE_MODEL_NAME=gpt-image-2.6-flare
 IMAGE_QUALITY=high          # ~$0.055 per 1024x1024 image
 IMAGE_SIZE=1024x1024
 IMAGE_DAILY_LIMIT=2         # images per person per chat per day
-IMAGE_CHAT_DAILY_LIMIT=15   # images per chat per day (caps the month at ~$25)
+IMAGE_CHAT_DAILY_LIMIT=2    # images per chat per day, hard cap (~$0.11/day per chat)
 
 # OpenAI Decisions API — cheap filters answered with probabilities (src/core/decisions.py)
 DECISIONS_MODEL=gpt-6-luna

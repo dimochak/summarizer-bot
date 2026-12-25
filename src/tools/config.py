@@ -183,7 +183,7 @@ IMAGE_MODEL_NAME = os.getenv("IMAGE_MODEL_NAME", "gpt-image-2.6-flare")
 IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "high")
 IMAGE_SIZE = os.getenv("IMAGE_SIZE", "1024x1024")
 IMAGE_DAILY_LIMIT = int(os.getenv("IMAGE_DAILY_LIMIT", "2"))            # на людину в чаті
-IMAGE_CHAT_DAILY_LIMIT = int(os.getenv("IMAGE_CHAT_DAILY_LIMIT", "15"))  # на весь чат
+IMAGE_CHAT_DAILY_LIMIT = int(os.getenv("IMAGE_CHAT_DAILY_LIMIT", "2"))   # на весь чат
 
 
 # Люди, для яких «save» спрацьовує лише з фіксованою імовірністю (46%).
