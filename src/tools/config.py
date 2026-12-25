@@ -50,6 +50,13 @@ EXPLICIT_CACHE_MODELS = {
     m.strip() for m in os.getenv("EXPLICIT_CACHE_MODELS", "gpt-6.2-sol,gpt-6.1-terra").split(",") if m.strip()
 }
 
+# Призначення, де автоматичний кеш лишаємо: агент робить кілька кроків з тим
+# самим початком, і наступний крок читає попередній з кешу. Решті одиночних
+# викликів запис у кеш лише додає 25% до ціни входу.
+CACHE_WRITE_PURPOSES = {
+    p.strip() for p in os.getenv("CACHE_WRITE_PURPOSES", "agent").split(",") if p.strip()
+}
+
 # OpenAI Decisions API (gpt-6-luna): дешеві й швидкі рішення-фільтри —
 # чи кликати агента, чи спрацювало правило, чи просять змінити картинку.
 DECISIONS_MODEL = os.getenv("DECISIONS_MODEL", "gpt-6-luna")
@@ -63,6 +70,7 @@ AGENT_GATE_THRESHOLD = float(os.getenv("AGENT_GATE_THRESHOLD", "0.25"))
 RULES_MIN_PROBABILITY = float(os.getenv("RULES_MIN_PROBABILITY", "0.35"))
 EDIT_MIN_PROBABILITY = float(os.getenv("EDIT_MIN_PROBABILITY", "0.5"))
 DRAW_MIN_PROBABILITY = float(os.getenv("DRAW_MIN_PROBABILITY", "0.5"))
+REPLY_MIN_PROBABILITY = float(os.getenv("REPLY_MIN_PROBABILITY", "0.4"))
 
 # Правила автономних реакцій: фільтр біжить на багатьох повідомленнях, тож
 # потрібна швидка й дешева модель, а не основна.
@@ -301,7 +309,7 @@ log.info(f"AGENT_GEMINI_MODEL_NAME={AGENT_GEMINI_MODEL_NAME}")
 log.info(f"AGENT_MAX_STEPS={AGENT_MAX_STEPS}")
 log.info(
     f"DECISIONS: model={DECISIONS_MODEL}, agent_gate>={AGENT_GATE_THRESHOLD}, "
-    f"rules>={RULES_MIN_PROBABILITY}, edit>={EDIT_MIN_PROBABILITY}, draw>={DRAW_MIN_PROBABILITY}"
+    f"rules>={RULES_MIN_PROBABILITY}, edit>={EDIT_MIN_PROBABILITY}, draw>={DRAW_MIN_PROBABILITY}, reply>={REPLY_MIN_PROBABILITY}"
 )
 log.info(
     f"RULES: openai={RULES_OPENAI_MODEL_NAME}, gemini={RULES_GEMINI_MODEL_NAME}, "

@@ -17,7 +17,6 @@
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
-from langchain_core.prompts import PromptTemplate
 
 _TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 _env = Environment(
@@ -60,11 +59,3 @@ def render_human(user_name: str, user_message: str, has_image: bool, image_from_
         has_image=has_image,
         image_from_reply=image_from_reply,
     ).strip()
-
-
-def get_reply_decision_prompt():
-    template = (_TEMPLATES / "reply_decision.j2").read_text(encoding="utf-8")
-    return PromptTemplate.from_template(
-        template,
-        template_format="jinja2",
-    )

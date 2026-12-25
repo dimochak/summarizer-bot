@@ -1,11 +1,13 @@
+import re
+
 from langchain_core.globals import set_debug
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from openai import AsyncOpenAI
 
 import src.tools.config as config
 from src.core.llm import get_structured_llm, resolve_model_name, resolve_provider
+from src.core import decisions
 from src.panbot.prompts.factory import (
-    get_reply_decision_prompt,
     render_context,
     render_human,
     render_static,
@@ -24,6 +26,44 @@ CACHE_BREAKPOINT = {"mode": "explicit"}
 CACHE_OPTIONS = {"mode": "explicit"}
 
 _openai_client: AsyncOpenAI | None = None
+
+# Повідомлення, що починається зі звертання на ім'я («ботяндра, …», «пан бот …»), —
+# завжди виклик: стара модель-класифікатор відповідала на такі майже без винятків,
+# а Decisions на коротких проханнях («ботяндра, банку») вагався.
+# Лише кличні форми: «Ботяндрою користуюсь» чи «пан ботанік» — не звертання.
+ADDRESS = re.compile(r"^\W*(?:ботяндр(?:а|о|ік|іку|ику)|пан\s+бот(?:е|у)?)(?!\w)", re.IGNORECASE)
+
+
+def addresses_bot(text: str | None) -> bool:
+    return bool(text and ADDRESS.match(text))
+
+
+REPLY_INSTRUCTIONS = """Чат-бот у груповому чаті друзів. Повідомлення або називає бота на ім'я, або є
+відповіддю на його повідомлення. Обери, що боту зробити. Текстом бот відповідає лише тоді, коли
+від нього справді чекають відповіді; інакше ставить реакцію."""
+
+REPLY_CHOICES = [
+    decisions.Choice(
+        "reply",
+        "Відповісти текстом: від бота щось хочуть — питання, прохання, завдання, його думка, вибір, "
+        "продовження розмови з ним. Навіть коротке звертання на ім'я з проханням — це відповідь: "
+        "«ботяндра, банку», «ботяндра, ти тут?», «ботяндра, що на фото?», «ботяндра, X чи Y?», "
+        "а також пряме звертання до бота у відповідь на його слова («спробуй ще раз», «обирай», "
+        "«ти занадто серйозний», «боїшся, що тебе вимкнуть?»).",
+    ),
+    decisions.Choice(
+        "react",
+        "Лише реакція, без тексту: репліка не чекає відповіді бота — про бота в третій особі "
+        "(«ботяндра сьогодні зірка»), розмова з іншими людьми (зокрема зі @згадками), згода, "
+        "подяка, сміх, вигук, емодзі, коротка образа без змісту.",
+    ),
+]
+
+REACTION_INSTRUCTIONS = "Якщо бот не відповідатиме текстом, яку реакцію поставити на це повідомлення?"
+REACTION_CHOICES = [
+    decisions.Choice("like", "👍 — репліка нормальна, доречна, дотепна, згода, подяка, сміх."),
+    decisions.Choice("clown", "🤡 — безглузда маячня, порожня провокація, образа без змісту."),
+]
 
 
 def _openai() -> AsyncOpenAI:
@@ -196,13 +236,39 @@ class PanBotEngine:
         is_reply_to_bot: bool,
         has_trigger: bool,
     ) -> ReplyDecision:
-        chat_id = message.chat.id
-        llm = get_structured_llm(ReplyDecision, chat_id=chat_id, purpose="decision")
-        prompt = get_reply_decision_prompt().format(
-            user_message=user_message,
-            is_reply_to_bot=is_reply_to_bot,
-            has_trigger=has_trigger,
-            reply_to_text=reply_to_text or "",
-        )
+        """Відповідати текстом чи лише поставити реакцію — через Decisions API.
 
-        return await llm.ainvoke(prompt)
+        Раніше це був окремий виклик чат-моделі (gpt-6.2-sol) зі структурованою
+        відповіддю. Decisions дає ймовірності за частки цента й десяті секунди.
+        Збій — відповідаємо: мовчання на виклик гірше за зайву відповідь."""
+        if addresses_bot(user_message):
+            return ReplyDecision(reply=True)
+        lines = [
+            f"ПОВІДОМЛЕННЯ: {user_message[:2000]}",
+            f"ЦЕ ВІДПОВІДЬ НА ПОВІДОМЛЕННЯ БОТА: {'так' if is_reply_to_bot else 'ні'}",
+            f"У ПОВІДОМЛЕННІ БОТА КЛИЧУТЬ НА ІМ'Я: {'так' if has_trigger else 'ні'}",
+        ]
+        if reply_to_text:
+            lines.append(f"ТЕКСТ, НА ЯКИЙ ВІДПОВІДАЮТЬ: {reply_to_text[:1000]}")
+        try:
+            answer, reaction_answer = await decisions.decide(
+                decisions.text_input("\n".join(lines)),
+                [
+                    decisions.choice("action", REPLY_INSTRUCTIONS, REPLY_CHOICES),
+                    decisions.choice("reaction", REACTION_INSTRUCTIONS, REACTION_CHOICES),
+                ],
+            )
+        except Exception as e:
+            log.warning(f"Reply decision: Decisions недоступний, відповідаю: {e!r}")
+            return ReplyDecision(reply=True)
+
+        if not answer.get("probabilities"):
+            # Модель відмовилась оцінювати (refusal) — хай вирішує відповідь бота.
+            log.info("Reply decision: Decisions відмовився оцінювати, відповідаю")
+            return ReplyDecision(reply=True)
+        p_reply = decisions.probability_of(answer, "reply")
+        reply = p_reply >= config.REPLY_MIN_PROBABILITY
+        clown = decisions.probability_of(reaction_answer, "clown")
+        reaction = "🤡" if clown > decisions.probability_of(reaction_answer, "like") else "👍"
+        log.info(f"Reply decision: p(відповідь)={p_reply:.2f} → {'текст' if reply else reaction}")
+        return ReplyDecision(reply=reply, reaction=reaction)

@@ -32,7 +32,9 @@ filter blocks the request, the bot automatically retries at a lower level, down 
 **In-chat replies (PanBot).** Responds only when explicitly called: direct address
 (`ботяндра`, `ботяндрік`, `пан бот`) or a reply to one of its own messages. Phrases
 like "що скажеш" between other people don't trigger it. Whether to actually reply
-is decided by a separate LLM classifier; when it decides not to, the bot silently puts a
+is decided cheaply: a message that starts by addressing the bot ("ботяндра, …") always gets
+a reply; anything else (a reply to the bot, a mention mid-sentence) goes to the Decisions API
+(`REPLY_MIN_PROBABILITY`). When it decides not to, the bot silently puts a
 👍 or 🤡 reaction on the message instead of writing anything. Asked "what can you do?",
 it lists only the features enabled in that chat (built from config in
 `src/panbot/capabilities.py` — add a line there when adding a feature). Context is assembled from the reply thread
@@ -183,8 +185,9 @@ OPENAI_REASONING_EFFORT=low  # all OpenAI calls except rules; empty — model de
 EXPLICIT_CACHE_MODELS=gpt-6.2-sol,gpt-6.1-terra  # models that accept explicit cache breakpoints
 HISTORY_FROZEN_TOKENS=16000  # frozen (cached) chunk of chat background
 HISTORY_TAIL_TOKENS=6000     # newer messages after it before re-freezing
+CACHE_WRITE_PURPOSES=agent   # keep automatic caching only here (multi-step); other calls write nothing
 GEMINI_MODEL_NAME=gemini-2.5-flash
-# A cheaper model used solely for the "should I reply?" decision
+# Model for the topic check of picture reactions (src/reactions); "should I reply?" is on Decisions
 REPLY_DECISION_OPENAI_MODEL_NAME=
 REPLY_DECISION_GEMINI_MODEL_NAME=
 TRAITS_LLM_MODEL=            # empty — use OPENAI_MODEL_NAME
@@ -224,6 +227,7 @@ DECISIONS_TIMEOUT=5
 AGENT_GATE_THRESHOLD=0.25   # call the tool agent only if p(needs tools) >= this
 RULES_MIN_PROBABILITY=0.35  # a rule fires at this probability
 EDIT_MIN_PROBABILITY=0.5    # "change this picture" without «намалюй»
+REPLY_MIN_PROBABILITY=0.4   # reply in text (otherwise a reaction) when not addressed by name
 DRAW_MIN_PROBABILITY=0.5    # "draw" asked without the imperative («можеш намалювати…?»)
 
 # Autonomous rules (set from the chat by the creator)

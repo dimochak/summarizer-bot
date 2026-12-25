@@ -216,3 +216,29 @@ async def test_older_model_gets_no_cache_options(monkeypatch, engine_env):
     call = engine_env.calls[0]
     assert "extra_body" not in call
     assert not any("prompt_cache_breakpoint" in part for item in call["input"] for part in item["content"])
+
+
+# --- решта викликів sol: без запису в кеш, крім агента ---
+
+@pytest.mark.parametrize("purpose, expected", [
+    ("chat", {"mode": "explicit"}), ("traits", {"mode": "explicit"}),
+    ("summary", {"mode": "explicit"}), ("agent", None),
+])
+def test_single_shot_calls_skip_cache_writes(monkeypatch, purpose, expected):
+    """Автоматичний кеш писав увесь вхід за 1.25 ціни: $4.52 з $5.93 на sol за тиждень."""
+    from src.core.llm import get_llm
+
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(config, "OPENAI_MODEL_NAME", "gpt-6.2-sol")
+    for name in ("AGENT_OPENAI_MODEL_NAME", "TRAITS_MODEL_NAME"):
+        monkeypatch.setattr(config, name, "")
+    llm = get_llm(purpose=purpose, provider="openai")
+    assert (llm.extra_body or {}).get("prompt_cache_options") == expected
+
+
+def test_older_models_get_no_cache_options(monkeypatch):
+    from src.core.llm import get_llm
+
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(config, "OPENAI_MODEL_NAME", "gpt-5.2")
+    assert not (get_llm(purpose="chat", provider="openai").extra_body or {})
