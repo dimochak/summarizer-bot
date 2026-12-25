@@ -326,7 +326,8 @@ def routing(monkeypatch):
     import src.tools.handlers as handlers_mod
     from src.panbot.models import ReplyDecision
 
-    state = {"drawn": [], "asked": [], "edit": True, "previous": PREVIOUS}
+    state = {"drawn": [], "asked": [], "edit": True, "previous": PREVIOUS,
+             "draw_ask": False, "draw_asked": []}
 
     async def fake_draw(msg, previous=None):
         state["drawn"].append(previous)
@@ -341,6 +342,10 @@ def routing(monkeypatch):
         state["asked"].append(msg.text)
         return state["edit"]
 
+    async def fake_draw_ask(text):
+        state["draw_asked"].append(text)
+        return state["draw_ask"]
+
     async def fake_respond(msg):
         # Звичайна текстова відповідь: фіксуємо й зупиняємось (обробник ловить збій сам).
         state["text_reply"] = msg.text
@@ -351,6 +356,7 @@ def routing(monkeypatch):
     monkeypatch.setattr(handlers_mod, "should_reply_with_agent", decision)
     monkeypatch.setattr(handlers_mod, "previous_drawing", fake_previous)
     monkeypatch.setattr(handlers_mod, "is_edit_request", fake_edit)
+    monkeypatch.setattr(handlers_mod, "is_draw_ask", fake_draw_ask)
     monkeypatch.setattr(handlers_mod, "_respond_with_progress", fake_respond)
     # Картинка — у реплаї (фото людини чи малюнок бота) або в самому повідомленні.
     monkeypatch.setattr(handlers_mod, "has_image", lambda m: bool(
@@ -412,6 +418,59 @@ async def test_own_photo_with_caption_edit(routing):
     await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
     assert len(routing["asked"]) == 1, "класифікатор питали про підпис до власного фото"
     assert routing["drawn"] == [None]
+
+
+async def test_draw_ask_without_imperative_draws(routing):
+    """«можеш намалювати…» регулярка не ловила — бот малював собаку з емодзі."""
+    msg = FakeMsg("можеш намалювати мені хаскі у різдвяному светрі?")
+    routing["draw_ask"] = True
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert routing["draw_asked"] == ["можеш намалювати мені хаскі у різдвяному светрі?"]
+    assert routing["drawn"] == [None] and "text_reply" not in routing
+
+
+async def test_talk_about_drawing_stays_text(routing):
+    msg = FakeMsg("я теж малював у дитинстві")
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert routing["drawn"] == [] and routing["text_reply"] == "я теж малював у дитинстві"
+
+
+async def test_explicit_draw_skips_draw_classifier(routing):
+    await routing["mod"]._panbot_reply(FakeMsg("ботяндра, намалюй кота"), NS(id=CHAT_ID))
+    assert routing["drawn"] == [None] and routing["draw_asked"] == []
+
+
+async def test_new_drawing_asked_in_reply_to_photo(routing):
+    """Не правка цього фото, а нове прохання — все одно малюємо, з фото як підказкою."""
+    routing["previous"], routing["edit"], routing["draw_ask"] = None, False, True
+    human_photo = NS(message_id=9, photo=[NS(file_id="x")], from_user=NS(id=5, is_bot=False))
+    msg = FakeMsg("можеш намалювати такого ж кота, але в космосі?", reply_to=human_photo)
+    await routing["mod"]._panbot_reply(msg, NS(id=CHAT_ID))
+    assert len(routing["asked"]) == 1 and len(routing["draw_asked"]) == 1
+    assert routing["drawn"] == [None]
+
+
+async def test_draw_ask_without_picture_words_skips_decisions(monkeypatch):
+    async def boom(*a, **k):
+        raise AssertionError("Decisions не мали питати")
+
+    monkeypatch.setattr(draw.decisions, "decide", boom)
+    assert await draw.is_draw_ask("а що там з погодою?") is False
+    assert await draw.is_draw_ask(None) is False
+
+
+@pytest.mark.parametrize("p, expected", [(0.9, True), (0.5, True), (0.3, False)])
+async def test_draw_ask_threshold(monkeypatch, p, expected):
+    async def fake_decide(input_items, questions):
+        return [{"type": "predicate", "name": "draw", "probability": p}]
+
+    monkeypatch.setattr(draw.decisions, "decide", fake_decide)
+    monkeypatch.setattr(config, "DRAW_MIN_PROBABILITY", 0.5)
+    assert await draw.is_draw_ask("можеш намалювати кота?") is expected
+
+
+async def test_draw_ask_failure_means_no():
+    assert await draw.is_draw_ask("можеш намалювати кота?") is False
 
 
 async def test_previous_drawing_only_for_bot_photos(monkeypatch):
