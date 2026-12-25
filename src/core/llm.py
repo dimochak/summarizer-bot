@@ -91,6 +91,11 @@ def get_llm(
         # відповідь. Правилам («так/ні» на кожне повідомлення) — своє значення.
         effort = config.RULES_REASONING_EFFORT if purpose == "rules" else config.OPENAI_REASONING_EFFORT
         extra = {"reasoning_effort": effort} if effort else {}
+        if model_name in config.EXPLICIT_CACHE_MODELS and purpose not in config.CACHE_WRITE_PURPOSES:
+            # Одиночний виклик ніхто не повторить з тим самим початком, а
+            # автоматичний кеш записує весь вхід за 1.25 ціни. Режим explicit без
+            # точок кешу — нічого не пишемо й не доплачуємо.
+            extra["extra_body"] = {"prompt_cache_options": {"mode": "explicit"}}
         return ChatOpenAI(
             model=model_name,
             api_key=config.OPENAI_API_KEY,

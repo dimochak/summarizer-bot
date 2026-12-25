@@ -100,3 +100,21 @@ def test_facts_agent_treats_world_questions_as_web_search():
 
     assert "«нагадай»" in FACTS_SYSTEM_PROMPT
     assert "першоджерела" in FACTS_SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("per_user, per_chat, needle", [
+    (2, 2, "Ліміт — 2 на весь чат на день"),
+    (2, 15, "Ліміт — 2 на людину і 15 на весь чат"),
+])
+def test_image_limits_wording(monkeypatch, per_user, per_chat, needle):
+    """Жорсткий ліміт на чат: особистий тоді нічого не додає — і не згадується."""
+    monkeypatch.setattr(config, "IMAGE_DAILY_LIMIT", per_user)
+    monkeypatch.setattr(config, "IMAGE_CHAT_DAILY_LIMIT", per_chat)
+    text = caps._image_limits()
+    assert needle in text
+    if per_chat <= per_user:
+        assert "на людину" not in text
+
+
+def test_default_chat_image_limit_is_two():
+    assert config.IMAGE_CHAT_DAILY_LIMIT == 2

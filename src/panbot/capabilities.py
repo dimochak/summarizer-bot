@@ -11,6 +11,14 @@ from src.reactions.rules import MENTION_RULES, RULES
 BOT_NAMES = ("Ботяндра", "ботяндрік", "пан бот")
 
 
+def _image_limits() -> str:
+    """Ліміт малюнків словами: якщо чатовий не більший за особистий, особистий нічого не додає."""
+    per_chat, per_user = config.IMAGE_CHAT_DAILY_LIMIT, config.IMAGE_DAILY_LIMIT
+    if per_chat <= per_user:
+        return f"Ліміт — {per_chat} на весь чат на день, хто перший — того й малюнок."
+    return f"Ліміт — {per_user} на людину і {per_chat} на весь чат на день."
+
+
 def describe_capabilities(chat_id: int) -> str:
     lines = [
         f"Відповідаю, коли мене кличуть на ім'я ({', '.join(BOT_NAMES)}) або відповідають "
@@ -54,8 +62,7 @@ def describe_capabilities(chat_id: int) -> str:
             f"Малюю картинки: «ботяндра, намалюй …» або у відповідь на фото — «перемалюй це як …». "
             "Правку можна просити й без «намалюй» — у відповідь на будь-яку картинку чи на мій малюнок: "
             "«ботяндра, прибери фон», «а тепер з котом», «зроби вечір». "
-            f"Ліміт — {config.IMAGE_DAILY_LIMIT} картинки на людину і {config.IMAGE_CHAT_DAILY_LIMIT} "
-            "на весь чат на день."
+            f"{_image_limits()}"
         )
         lines.append(
             "Можу малювати людей з їхнім справжнім обличчям, але лише тих, хто сам дозволив. "

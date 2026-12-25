@@ -121,7 +121,7 @@ def env(monkeypatch):
     monkeypatch.setattr(draw, "resolve_people", fake_people)
     monkeypatch.setattr(draw, "_openai", lambda: NS(images=images))
     monkeypatch.setattr(config, "IMAGE_DAILY_LIMIT", 2)
-    monkeypatch.setattr(config, "IMAGE_CHAT_DAILY_LIMIT", 15)
+    monkeypatch.setattr(config, "IMAGE_CHAT_DAILY_LIMIT", 15)  # окремо перевіряємо особистий ліміт
     monkeypatch.setattr(config, "IMAGE_MODEL_NAME", "gpt-image-2.6-flare")
     monkeypatch.setattr(config, "IMAGE_QUALITY", "high")
     monkeypatch.setattr(config, "IMAGE_SIZE", "1024x1024")
@@ -152,7 +152,7 @@ async def test_drawing_is_remembered_in_history(env):
     assert stored[6] == 50, "відповідь на прохання"
 
 
-@pytest.mark.parametrize("blocked, needle", [("user", "2 картинки на людину"), ("chat", "15 картинок")])
+@pytest.mark.parametrize("blocked, needle", [("user", "2 картинки на людину"), ("chat", "ліміт на всіх: 15")])
 async def test_limits_reply_without_drawing(env, blocked, needle):
     env["blocked"] = blocked
     msg = FakeMsg()
