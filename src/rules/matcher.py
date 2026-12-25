@@ -3,7 +3,8 @@
 Сходинки від дешевої до дорогої:
     1. Без LLM: чи є правила, чи автор підходить, чи правило не на кулдауні.
        Для правил «на повідомлення Жені й Даші» це відсіює майже весь чат.
-    2. Швидка дешева модель (gpt-5.4-nano / flash-lite): чи справді спрацювало.
+    2. Decisions API (gpt-6-luna): чи справді спрацювало — вибір серед правил
+       або «жодне», з ймовірністю. Без генерації тексту: дешево й за частку секунди.
     3. Лише тоді — звичайний ботяндра пише відповідь або ставить реакцію.
 
 Це свідомий виняток із правила «бот реагує лише на явний виклик»: кожне
@@ -11,15 +12,12 @@
 """
 import asyncio
 from datetime import datetime, timezone
-from pathlib import Path
 
-from langchain_core.prompts import PromptTemplate
 from telegram.constants import ParseMode
 
 import src.tools.config as config
-from src.core.llm import get_structured_llm
+from src.core import decisions
 from src.panbot.formatting import format_telegram_html
-from src.rules.models import RuleMatch
 from src.tools.db import (
     add_message,
     claim_rule_fire,
@@ -33,9 +31,12 @@ from src.tools.utils import utc_ts
 CONTEXT_MESSAGES = 6
 MIN_TEXT_LENGTH = 3
 
-_MATCH_TEMPLATE = PromptTemplate.from_template(
-    (Path(__file__).parent / "templates" / "match_rule.j2").read_text(encoding="utf-8"),
-    template_format="jinja2",
+NO_RULE = "none"
+MATCH_INSTRUCTIONS = (
+    "Ти — суворий фільтр для чат-бота в груповому чаті. Яке з правил спрацьовує на ПОТОЧНЕ "
+    "повідомлення? Правило спрацьовує лише тоді, коли його умова справді виконана саме в поточному "
+    "повідомленні (з урахуванням контексту). Схожі слова в іншому значенні, жарти на іншу тему чи "
+    "просто згадка імені — не спрацювання. Якщо сумніваєшся — «жодне»."
 )
 
 _background: set[asyncio.Task] = set()
@@ -87,16 +88,30 @@ def _context(rows: list[dict], current_message_id: int) -> str:
     return "\n".join(lines[-CONTEXT_MESSAGES:])
 
 
-async def match_rule(chat_id: int, rules: list[dict], author: str, text: str, context: str) -> dict | None:
-    prompt = _MATCH_TEMPLATE.format(rules=rules, author=author, text=text, context=context)
-    llm = get_structured_llm(RuleMatch, chat_id=chat_id, purpose="rules")
-    result = await llm.ainvoke(prompt)
+def _match_question(rules: list[dict]) -> dict:
+    choices = [decisions.Choice(f"rule_{r['id']}", r["condition"]) for r in rules]
+    choices.append(decisions.Choice(NO_RULE, "Жодне правило не спрацьовує."))
+    return decisions.choice("rule", MATCH_INSTRUCTIONS, choices)
 
-    by_id = {r["id"]: r for r in rules}
-    rule = by_id.get(result.rule_id) if result.rule_id is not None else None
+
+async def match_rule(chat_id: int, rules: list[dict], author: str, text: str, context: str) -> dict | None:
+    """Правило, що спрацювало, або None. Збій фільтра — None: краще пропустити, ніж смикнути."""
+    evidence = f"ОСТАННІ ПОВІДОМЛЕННЯ (контекст):\n{context or '—'}\n\nПОТОЧНЕ ПОВІДОМЛЕННЯ:\n{author}: {text}"
+    answer, = await decisions.decide(decisions.text_input(evidence), [_match_question(rules)])
+
+    # Не «що обрала модель», а «наскільки ймовірне найкраще правило»: на реальних
+    # спрацюваннях («а чий чоловік @…?») правило мало 0.35–0.5, а «жодне» — трохи
+    # більше. Поріг підібрано на 250 реальних повідомленнях чату: 1 хибне спрацювання,
+    # усі 9 справжніх спіймані. Від частих смикань бережуть кулдаун і денний ліміт.
+    by_value = {f"rule_{r['id']}": r for r in rules}
+    best_value = max(by_value, key=lambda v: decisions.probability_of(answer, v))
+    p = decisions.probability_of(answer, best_value)
+    rule = by_value[best_value] if p >= config.RULES_MIN_PROBABILITY else None
+    p_none = decisions.probability_of(answer, NO_RULE)
     config.log.info(
         f"Rules: chat {chat_id} — {len(rules)} кандидат(ів), "
-        f"{'правило #' + str(rule['id']) if rule else 'не спрацювало'}: {result.reason[:150]}"
+        f"{'правило #' + str(rule['id']) if rule else 'не спрацювало'} "
+        f"(найкраще {best_value} p={p:.2f}, жодне p={p_none:.2f})"
     )
     return rule
 

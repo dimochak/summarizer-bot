@@ -8,7 +8,7 @@ from telegram.constants import ReactionEmoji
 import src.tools.config as config
 import src.rules.commands as commands
 import src.rules.matcher as matcher
-from src.rules.models import ParsedRule, Reaction, RuleMatch, Target
+from src.rules.models import ParsedRule, Reaction, Target
 
 CREATOR = commands.CREATOR_USER_ID
 CHAT = -100900
@@ -246,10 +246,18 @@ def test_cooldown_and_daily_limit_skip_rule():
     assert [r["id"] for r in matcher.candidate_rules(rules, 1, NOW, DAY)] == [3]
 
 
+def answer(chosen, p):
+    """Відповідь Decisions API на запитання-вибір."""
+    other = "none" if chosen != "none" else "rule_3"
+    return {"type": "choice", "name": "rule", "choice": chosen, "confidence": p,
+            "probabilities": [{"value": chosen, "probability": p},
+                              {"value": other, "probability": round(1 - p, 2)}]}
+
+
 @pytest.fixture
 def check_env(monkeypatch):
     state = {"llm_calls": 0, "claimed": [], "rules": [rule(id=3, user_ids=[11])],
-             "match": RuleMatch(rule_id=3, reason="натяк на дитину"), "acted": []}
+             "match": answer("rule_3", 0.9), "acted": []}
 
     async def fake_db_call(func, *args, **kwargs):
         name = func.__name__
@@ -263,17 +271,19 @@ def check_env(monkeypatch):
             return True
         return None
 
-    class FakeLLM:
-        async def ainvoke(self, prompt):
-            state["llm_calls"] += 1
-            state["prompt"] = prompt
-            return state["match"]
+    async def fake_decide(input_items, questions):
+        state["llm_calls"] += 1
+        state["prompt"] = input_items[0]["content"][0]["text"]
+        state["question"] = questions[0]
+        if isinstance(state["match"], Exception):
+            raise state["match"]
+        return [state["match"]]
 
     async def fake_act(message, r):
         state["acted"].append(r["id"])
 
     monkeypatch.setattr(matcher, "db_call", fake_db_call)
-    monkeypatch.setattr(matcher, "get_structured_llm", lambda *a, **k: FakeLLM())
+    monkeypatch.setattr(matcher.decisions, "decide", fake_decide)
     monkeypatch.setattr(matcher, "_act", fake_act)
     matcher._checks.clear()
     return state
@@ -287,19 +297,21 @@ async def test_no_candidates_means_no_llm_call(check_env):
 async def test_match_fires_rule(check_env):
     await matcher.check_rules(Msg("Дімон, коли зайка?", user_id=11, full_name="Євген"))
     assert check_env["llm_calls"] == 1
-    assert "#3: умова" in check_env["prompt"] and "Євген: Дімон, коли зайка?" in check_env["prompt"]
-    assert "Оля: привіт" in check_env["prompt"]
+    assert "Євген: Дімон, коли зайка?" in check_env["prompt"] and "Оля: привіт" in check_env["prompt"]
+    choices = check_env["question"]["choices"]
+    assert choices[0]["value"] == "rule_3" and choices[0]["description"] == "умова"
+    assert choices[-1]["value"] == "none", "завжди є варіант «жодне»"
     assert check_env["claimed"] == [3] and check_env["acted"] == [3]
 
 
 async def test_model_answer_outside_candidates_is_ignored(check_env):
-    check_env["match"] = RuleMatch(rule_id=99, reason="вигадала")
+    check_env["match"] = answer("rule_99", 0.95)
     await matcher.check_rules(Msg("щось", user_id=11))
     assert check_env["acted"] == [] and check_env["claimed"] == []
 
 
 async def test_no_match_no_action(check_env):
-    check_env["match"] = RuleMatch(rule_id=None, reason="про кролика")
+    check_env["match"] = answer("none", 0.9)
     await matcher.check_rules(Msg("купив зайку-кролика", user_id=11))
     assert check_env["acted"] == []
 
@@ -307,7 +319,7 @@ async def test_no_match_no_action(check_env):
 async def test_daily_check_ceiling(check_env, monkeypatch):
     """Аварійна стеля: після неї дешеву модель більше не кличемо."""
     monkeypatch.setattr(config, "RULES_MAX_CHECKS_PER_DAY", 2)
-    check_env["match"] = RuleMatch(rule_id=None, reason="ні")
+    check_env["match"] = answer("none", 0.9)
     for _ in range(5):
         await matcher.check_rules(Msg("щось там", user_id=11))
     assert check_env["llm_calls"] == 2
@@ -325,3 +337,27 @@ async def test_reaction_rule_sets_emoji(monkeypatch):
     msg = Msg("щось")
     await matcher._act(msg, rule(action="reaction", reaction="🤡"))
     assert msg.reactions == ["🤡"] and msg.replies == []
+
+
+async def test_low_probability_rule_does_not_fire(check_env, monkeypatch):
+    """Правило малоймовірне — не смикаємо людей."""
+    monkeypatch.setattr(config, "RULES_MIN_PROBABILITY", 0.35)
+    check_env["match"] = answer("rule_3", 0.3)
+    await matcher.check_rules(Msg("Дімон, коли зайка?", user_id=11))
+    assert check_env["acted"] == [] and check_env["claimed"] == []
+
+
+async def test_decisions_failure_is_silent(check_env):
+    check_env["match"] = RuntimeError("decisions down")
+    await matcher.check_rules(Msg("Дімон, коли зайка?", user_id=11))
+    assert check_env["acted"] == []
+
+
+async def test_borderline_rule_fires_even_if_none_is_slightly_higher(check_env, monkeypatch):
+    """Як реальне «а чий чоловік @…?»: правило 0.39, «жодне» 0.46 — спрацювало."""
+    monkeypatch.setattr(config, "RULES_MIN_PROBABILITY", 0.35)
+    check_env["match"] = {"type": "choice", "name": "rule", "choice": "none", "confidence": 0.46,
+                          "probabilities": [{"value": "rule_3", "probability": 0.39},
+                                            {"value": "none", "probability": 0.46}]}
+    await matcher.check_rules(Msg("А чий чоловік @someone ?", user_id=11))
+    assert check_env["acted"] == [3]

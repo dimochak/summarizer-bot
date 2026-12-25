@@ -32,6 +32,19 @@ TRAITS_MODEL_NAME = os.getenv("TRAITS_LLM_MODEL", "")
 AGENT_OPENAI_MODEL_NAME = os.getenv("AGENT_OPENAI_MODEL_NAME", "")
 AGENT_GEMINI_MODEL_NAME = os.getenv("AGENT_GEMINI_MODEL_NAME", "")
 
+# OpenAI Decisions API (gpt-6-luna): дешеві й швидкі рішення-фільтри —
+# чи кликати агента, чи спрацювало правило, чи просять змінити картинку.
+DECISIONS_MODEL = os.getenv("DECISIONS_MODEL", "gpt-6-luna")
+DECISIONS_TIMEOUT = float(os.getenv("DECISIONS_TIMEOUT", "5"))
+# Агента кличемо, якщо ймовірність «потрібні інструменти» не нижча за поріг.
+# Поріг навмисно низький: зайвий виклик агента коштує центи, а пропущений —
+# відповідь без свіжих даних.
+AGENT_GATE_THRESHOLD = float(os.getenv("AGENT_GATE_THRESHOLD", "0.25"))
+# Правило спрацьовує, якщо його ймовірність не нижча за поріг (підібрано на
+# реальних повідомленнях чату, див. src/rules/matcher.py).
+RULES_MIN_PROBABILITY = float(os.getenv("RULES_MIN_PROBABILITY", "0.35"))
+EDIT_MIN_PROBABILITY = float(os.getenv("EDIT_MIN_PROBABILITY", "0.5"))
+
 # Правила автономних реакцій: фільтр біжить на багатьох повідомленнях, тож
 # потрібна швидка й дешева модель, а не основна.
 RULES_OPENAI_MODEL_NAME = os.getenv("RULES_OPENAI_MODEL_NAME", "gpt-5.4-nano")
@@ -267,6 +280,10 @@ log.info(f"AGENT_CHAT_IDS={AGENT_CHAT_IDS}")
 log.info(f"AGENT_OPENAI_MODEL_NAME={AGENT_OPENAI_MODEL_NAME}")
 log.info(f"AGENT_GEMINI_MODEL_NAME={AGENT_GEMINI_MODEL_NAME}")
 log.info(f"AGENT_MAX_STEPS={AGENT_MAX_STEPS}")
+log.info(
+    f"DECISIONS: model={DECISIONS_MODEL}, agent_gate>={AGENT_GATE_THRESHOLD}, "
+    f"rules>={RULES_MIN_PROBABILITY}, edit>={EDIT_MIN_PROBABILITY}"
+)
 log.info(
     f"RULES: openai={RULES_OPENAI_MODEL_NAME}, gemini={RULES_GEMINI_MODEL_NAME}, "
     f"effort={RULES_REASONING_EFFORT}, cooldown={RULE_COOLDOWN_SECONDS}s, "

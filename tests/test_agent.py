@@ -264,3 +264,80 @@ async def test_one_history_feeds_both_agent_and_reply(monkeypatch):
     assert loads == [3]
     assert seen["context"] == "Ботяндра: Бери Leica Disto D2"
     assert seen["history"] is history
+
+
+# --- шлюз: агента кличемо, лише коли потрібні інструменти ---
+
+def _route(p_tools):
+    return [{"type": "choice", "name": "route", "choice": "tools" if p_tools >= 0.5 else "chat_only",
+             "confidence": max(p_tools, 1 - p_tools),
+             "probabilities": [{"value": "tools", "probability": p_tools},
+                               {"value": "chat_only", "probability": 1 - p_tools}]}]
+
+
+@pytest.mark.parametrize("p, expected", [(0.9, True), (0.25, True), (0.1, False)])
+async def test_gate_threshold(monkeypatch, p, expected):
+    seen = {}
+
+    async def fake_decide(input_items, questions):
+        seen["input"], seen["q"] = input_items, questions[0]
+        return _route(p)
+
+    monkeypatch.setattr(graph_mod.decisions, "decide", fake_decide)
+    monkeypatch.setattr(config, "AGENT_GATE_THRESHOLD", 0.25)
+    assert await graph_mod.needs_tools("яка погода?", context="Оля: їдемо в Карпати") is expected
+    text = seen["input"][0]["content"][0]["text"]
+    assert "Оля: їдемо в Карпати" in text and "яка погода?" in text, "рішення з контекстом розмови"
+    assert [c["value"] for c in seen["q"]["choices"]] == ["tools", "chat_only"]
+
+
+async def test_gate_failure_calls_agent_anyway():
+    """Decisions недоступний (conftest) — агент однаково працює, як раніше."""
+    assert await graph_mod.needs_tools("яка погода?") is True
+
+
+async def test_gate_passes_image_to_decisions(monkeypatch):
+    from src.panbot.vision import Image
+
+    seen = {}
+
+    async def fake_decide(input_items, questions):
+        seen["content"] = input_items[0]["content"]
+        return _route(0.9)
+
+    monkeypatch.setattr(graph_mod.decisions, "decide", fake_decide)
+    await graph_mod.needs_tools("що це за машина?", image=Image(data_url="data:image/jpeg;base64,AAA", from_reply=False))
+    assert seen["content"][1] == {"type": "input_image", "image_url": "data:image/jpeg;base64,AAA", "detail": "low"}
+
+
+async def test_handler_skips_agent_when_gate_says_no(monkeypatch):
+    import src.tools.handlers as handlers_mod
+    from src.panbot.engine.core import PanBotEngine
+
+    async def fail(*args, **kwargs):
+        raise AssertionError("агента не мали кликати")
+
+    async def no_tools(*args, **kwargs):
+        return False
+
+    captured = []
+
+    async def mock_gen_resp(self, **kwargs):
+        captured.append(kwargs["facts_block"])
+        return "відповідь"
+
+    monkeypatch.setattr(handlers_mod, "needs_tools", no_tools)
+    monkeypatch.setattr(handlers_mod, "gather_facts", fail)
+    monkeypatch.setattr(PanBotEngine, "generate_response", mock_gen_resp)
+    monkeypatch.setattr(config, "AGENT_CHAT_IDS", {1})
+    monkeypatch.setattr(handlers_mod, "get_panbot_usage", lambda u, c, d: 0)
+    monkeypatch.setattr(handlers_mod, "increment_panbot_usage", lambda u, c, d: 1)
+    monkeypatch.setattr(handlers_mod, "get_custom_role", lambda c: None)
+
+    import src.panbot.helpers as helpers_mod
+    monkeypatch.setattr(helpers_mod, "get_user_traits", lambda u: {})
+    from tests.test_panbot import FakeMessage
+
+    msg = FakeMessage("як справи?", user_id=5, message_id=1)
+    assert await handlers_mod.get_panbot_response(msg) == "відповідь"
+    assert captured == [""]

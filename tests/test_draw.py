@@ -429,12 +429,23 @@ async def test_previous_drawing_only_for_bot_photos(monkeypatch):
     assert await draw.previous_drawing(FakeMsg("а з котом")) is None
 
 
-async def test_edit_classifier_failure_means_no(monkeypatch):
-    def broken(*a, **k):
-        raise RuntimeError("llm down")
-
-    monkeypatch.setattr(draw, "get_structured_llm", broken)
+async def test_edit_classifier_failure_means_no():
+    """Decisions у тестах недоступний (conftest) — значить, звичайна відповідь."""
     assert await draw.is_edit_request(bot_drawing_reply("а з котом"), PREVIOUS) is False
+
+
+@pytest.mark.parametrize("p, expected", [(0.9, True), (0.5, True), (0.3, False)])
+async def test_edit_classifier_threshold(monkeypatch, p, expected):
+    seen = {}
+
+    async def fake_decide(input_items, questions):
+        seen["text"] = input_items[0]["content"][0]["text"]
+        return [{"type": "predicate", "name": "edit", "probability": p}]
+
+    monkeypatch.setattr(draw.decisions, "decide", fake_decide)
+    monkeypatch.setattr(config, "EDIT_MIN_PROBABILITY", 0.5)
+    assert await draw.is_edit_request(bot_drawing_reply("а з котом"), PREVIOUS) is expected
+    assert "малюнок бота: [намалював:" in seen["text"] and "а з котом" in seen["text"]
 
 
 async def test_edit_passes_previous_to_planner_and_redraws_bot_image(env, monkeypatch):
