@@ -11,6 +11,7 @@ from telegram.ext import (
 
 import src.tools.config as config
 from src.alerts.air_raid import close_air_raid_client, schedule_air_raid
+from src.banka.service import on_banka
 from src.reactions.react import log_reaction_assets
 from src.tools.db import close_pool, init_db
 from src.tools.handlers import (
@@ -98,6 +99,16 @@ def main():
     # «save» у відповідь на картинку. Окрема група: on_message теж отримує це
     # повідомлення й пише його в історію, як будь-яке інше.
     app.add_handler(MessageHandler(SAVE_FILTER, on_save), group=1)
+
+    # Банка на баяни: картинки й новини. Окрема група — бачить ті самі
+    # повідомлення після основних хендлерів (on_photo вже записав фото в БД).
+    banka_filter = (
+        filters.UpdateType.MESSAGE
+        & ~filters.COMMAND
+        & (filters.TEXT | filters.CAPTION | filters.PHOTO | filters.VIDEO
+           | filters.ANIMATION | filters.Document.IMAGE)
+    )
+    app.add_handler(MessageHandler(banka_filter, on_banka), group=2)
     app.add_handler(CommandHandler("start", cmd_start, filters=filters.ChatType.PRIVATE))
 
     app.add_handler(CommandHandler("chatid", cmd_chatid))

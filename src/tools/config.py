@@ -72,6 +72,28 @@ EDIT_MIN_PROBABILITY = float(os.getenv("EDIT_MIN_PROBABILITY", "0.5"))
 DRAW_MIN_PROBABILITY = float(os.getenv("DRAW_MIN_PROBABILITY", "0.5"))
 REPLY_MIN_PROBABILITY = float(os.getenv("REPLY_MIN_PROBABILITY", "0.4"))
 
+# Банка на баяни (src/banka). Пороги підібрано на тижні реальних новин чату
+# (22–28.12.2026): косинус лише підбирає кандидатів, банку вирішує Decisions.
+BANKA_JAR_URL = "https://send.monobank.ua/jar/6BjaNq1d5B"
+BANKA_WINDOW_HOURS = int(os.getenv("BANKA_WINDOW_HOURS", "72"))
+BANKA_EMBED_MODEL = os.getenv("BANKA_EMBED_MODEL", "text-embedding-3-small")
+BANKA_NEWS_MIN_PROBABILITY = float(os.getenv("BANKA_NEWS_MIN_PROBABILITY", "0.4"))
+# Повтори, переказані іншими словами чи мовою, мають косинус 0.6–0.77 — як і
+# різні новини на ту саму тему. Тож нижче «майже дослівно» вирішує суддя.
+BANKA_COS_CANDIDATE = float(os.getenv("BANKA_COS_CANDIDATE", "0.55"))
+BANKA_COS_NEAR_IDENTICAL = float(os.getenv("BANKA_COS_NEAR_IDENTICAL", "0.93"))
+BANKA_DUP_MIN_PROBABILITY = float(os.getenv("BANKA_DUP_MIN_PROBABILITY", "0.8"))
+# «Чи дізнається читач оригіналу щось важливе нове?» — повтори не вище 0.51,
+# оновлення ситуації не нижче 0.92.
+BANKA_NEW_INFO_MAX_PROBABILITY = float(os.getenv("BANKA_NEW_INFO_MAX_PROBABILITY", "0.7"))
+# Схожі картинки: хеш відбирає кандидатів, Decisions порівнює самі картинки.
+BANKA_IMAGE_HASH_DISTANCE = int(os.getenv("BANKA_IMAGE_HASH_DISTANCE", "10"))
+BANKA_IMAGE_LOOKBACK_DAYS = int(os.getenv("BANKA_IMAGE_LOOKBACK_DAYS", "30"))
+BANKA_IMAGE_SAME_MIN_PROBABILITY = float(os.getenv("BANKA_IMAGE_SAME_MIN_PROBABILITY", "0.8"))
+# Схожі (не байт-у-байт) картинки на історії не перевірити — файлів у базі
+# немає. Тож спершу лише пишемо в лог, банку вмикаємо, коли подивимось.
+BANKA_IMAGE_NEAR_REPLY = os.getenv("BANKA_IMAGE_NEAR_REPLY", "false").lower() in ("1", "true", "yes")
+
 # Правила автономних реакцій: фільтр біжить на багатьох повідомленнях, тож
 # потрібна швидка й дешева модель, а не основна.
 RULES_OPENAI_MODEL_NAME = os.getenv("RULES_OPENAI_MODEL_NAME", "gpt-5.4-nano")
@@ -310,6 +332,12 @@ log.info(f"AGENT_MAX_STEPS={AGENT_MAX_STEPS}")
 log.info(
     f"DECISIONS: model={DECISIONS_MODEL}, agent_gate>={AGENT_GATE_THRESHOLD}, "
     f"rules>={RULES_MIN_PROBABILITY}, edit>={EDIT_MIN_PROBABILITY}, draw>={DRAW_MIN_PROBABILITY}, reply>={REPLY_MIN_PROBABILITY}"
+)
+log.info(
+    f"BANKA: window={BANKA_WINDOW_HOURS}h, embed={BANKA_EMBED_MODEL}, news>={BANKA_NEWS_MIN_PROBABILITY}, "
+    f"cos {BANKA_COS_CANDIDATE}/{BANKA_COS_NEAR_IDENTICAL}, dup>={BANKA_DUP_MIN_PROBABILITY}, "
+    f"new_info<{BANKA_NEW_INFO_MAX_PROBABILITY}, image hash<={BANKA_IMAGE_HASH_DISTANCE}, "
+    f"image near reply={'on' if BANKA_IMAGE_NEAR_REPLY else 'log only'}"
 )
 log.info(
     f"RULES: openai={RULES_OPENAI_MODEL_NAME}, gemini={RULES_GEMINI_MODEL_NAME}, "

@@ -1,7 +1,7 @@
-"""Детектор баянів: автор фото має доходити і до запису, і до перевірки.
+"""Запис фото: автор має доходити до БД — без нього банка не відрізнить баян від самоповтору.
 
-Сама логіка «самоповтор — не баян» живе в SQL і перевіряється інтеграційним
-тестом проти справжньої Postgres. Тут — що хендлер передає їй автора.
+Сама перевірка баяну живе в src/banka (див. test_banka.py), а логіка
+«самоповтор — не баян» — у SQL з інтеграційним тестом проти Postgres.
 """
 from datetime import datetime, timezone
 
@@ -45,8 +45,8 @@ async def test_photo_author_is_passed_to_storage_and_check(monkeypatch):
     await handlers_mod.on_photo(make_update(msg, -100), context=None)
 
     assert calls["upsert_photo_message"]["user_id"] == 777
-    assert calls["get_duplicate_photo_message_id"]["user_id"] == 777
-    assert msg.replies == [], "дубліката немає — бот має мовчати"
+    assert "get_duplicate_photo_message_id" not in calls, "баян перевіряє банка фоном, не on_photo"
+    assert msg.replies == []
 
 
 async def test_photo_without_author_still_works(monkeypatch):
@@ -65,4 +65,3 @@ async def test_photo_without_author_still_works(monkeypatch):
     await handlers_mod.on_photo(make_update(msg, -100), context=None)
 
     assert calls["upsert_photo_message"]["user_id"] is None
-    assert calls["get_duplicate_photo_message_id"]["user_id"] is None

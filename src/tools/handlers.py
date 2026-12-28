@@ -15,7 +15,6 @@ from src.tools.db import (
     is_summaries_enabled,
     add_message,
     upsert_photo_message,
-    get_duplicate_photo_message_id,
     get_panbot_usage,
     increment_panbot_usage,
     is_bot_message,
@@ -51,7 +50,7 @@ from src.save.handler import SAVE_PATTERN
 from src.voice.reply import schedule_voice
 from src.summarizer.summarizer import summarize_day
 from src.tools.scheduler import last_digest_bounds
-from src.tools.utils import utc_ts, message_link
+from src.tools.utils import utc_ts
 
 INITIAL_PLACEHOLDERS = [
     "⏳ Окей, я подивлюся, що ви там набазікали. Тільки не очікуйте нічого геніального.",
@@ -500,71 +499,10 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # повідомлення до on_message не доходять — тож реакцію перевіряємо й тут.
     schedule_reaction(context, msg, getattr(msg, "caption", None), chat.id)
 
-    # Check for duplicates if PanBot is enabled in this chat
-    if chat.id in config.PANBOT_CHAT_IDS:
-        # We look for a duplicate, excluding the current message
-        orig_msg_id = await db_call(
-            get_duplicate_photo_message_id,
-            chat.id,
-            file_unique_id,
-            exclude_message_id=msg.message_id,
-            user_id=msg.from_user.id if msg.from_user else None,
-        )
-        if orig_msg_id:
-            config.log.info(f"Duplicate photo detected in chat {chat.id}, file_unique_id {file_unique_id}, original message_id {orig_msg_id}")
-            try:
-                # Use a special prompt for the engine to generate a sarcastic comment about the duplicate (banka/bayan)
-                user_name = msg.from_user.full_name if msg.from_user else "Невідомий пасажир"
-                custom_role = await db_call(get_custom_role, chat.id)
-                user_id = msg.from_user.id if msg.from_user else 0
-                is_creator = (user_id == 229953580)
-
-                orig_link = message_link(chat, orig_msg_id)
-                fake_msg = (
-                    f"Ця картинка вже була ось тут: {orig_link}\n"
-                    "Це 'банка' (баян)! Дай іронічно-саркастичний коментар, ОБОВ'ЯЗКОВО встав посилання на оригінал у свій текст "
-                    "та нагадай про посилання на банку для донатів: https://send.monobank.ua/jar/6BjaNq1d5B"
-                )
-                
-                response = await panbot_engine.generate_response(
-                    message=msg,
-                    quoted_block="",
-                    traits_block=await db_call(get_traits_block, user_id),
-                    user_name=user_name,
-                    user_message=fake_msg,
-                    custom_role=custom_role,
-                    is_creator=is_creator
-                )
-                formatted_response = format_telegram_html(response)
-
-                # Send the response directly from LLM without manual link appending
-                bot_message = await msg.reply_text(formatted_response, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-                config.log.info(f"Duplicate response sent: chat {chat.id} msg {bot_message.message_id}")
-                
-                # Add bot response to message history
-                bot_ts = bot_message.date
-                if bot_ts.tzinfo is None:
-                    bot_ts = bot_ts.replace(tzinfo=timezone.utc)
-                await db_call(
-                    add_message,
-                    chat.id,
-                    bot_message.message_id,
-                    config.BOT_USER_ID,
-                    None,
-                    "PanBot",
-                    response,
-                    msg.message_id,
-                    utc_ts(bot_ts.astimezone(timezone.utc)),
-                )
-            except Exception as e:
-                config.log.exception(f"Error generating duplicate photo response: {e}")
-            return
-
-        # «Ботяндра, що тут написано?» підписом до самої картинки.
-        if caption:
-            await _call_or_rules(context, msg, chat)
-
-
+    # Баян (той самий чи перезбережений файл) перевіряє src/banka фоном.
+    # «Ботяндра, що тут написано?» підписом до самої картинки.
+    if chat.id in config.PANBOT_CHAT_IDS and caption:
+        await _call_or_rules(context, msg, chat)
 
 
 async def cmd_chatid(update: Update, context: ContextTypes.DEFAULT_TYPE):

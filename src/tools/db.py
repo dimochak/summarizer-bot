@@ -8,6 +8,9 @@ from datetime import datetime, timedelta
 
 import src.tools.config as config
 
+# Новини для банки потрібні лише за останні BANKA_WINDOW_HOURS — тиждень із запасом.
+NEWS_RETENTION_DAYS = 7
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
     chat_id BIGINT NOT NULL,
@@ -50,6 +53,24 @@ CREATE TABLE IF NOT EXISTS photo_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_photo_messages_chat_ts ON photo_messages(chat_id, ts_utc);
+
+-- Новини для банки на баяни: ембединг, нормалізовані посилання й хеш медіа.
+-- Живуть тиждень — банка дивиться лише на останні BANKA_WINDOW_HOURS.
+CREATE TABLE IF NOT EXISTS news_items (
+    chat_id BIGINT NOT NULL,
+    message_id BIGINT NOT NULL,
+    user_id BIGINT,
+    ts_utc BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT,
+    urls TEXT[],
+    media_hash BIGINT,
+    embedding REAL[],
+    reply_to_message_id BIGINT,
+    PRIMARY KEY (chat_id, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_news_items_chat_ts ON news_items(chat_id, ts_utc);
     
 CREATE TABLE IF NOT EXISTS user_traits (
     user_id BIGINT PRIMARY KEY,
@@ -225,6 +246,11 @@ def init_db():
             "ALTER TABLE photo_messages ADD COLUMN IF NOT EXISTS file_unique_id TEXT",
             # Без автора неможливо відрізнити баян від самоповтору.
             "ALTER TABLE photo_messages ADD COLUMN IF NOT EXISTS user_id BIGINT",
+            # Банка на перезбережені картинки: хеш відбирає схожі, а file_id
+            # потрібен, щоб завантажити оригінал і порівняти через Decisions.
+            # Не file_id: так звалась стара колонка petfinder, у старих БД вона є.
+            "ALTER TABLE photo_messages ADD COLUMN IF NOT EXISTS phash BIGINT",
+            "ALTER TABLE photo_messages ADD COLUMN IF NOT EXISTS hash_file_id TEXT",
             # Альбом: Telegram надсилає кожне фото окремим повідомленням зі
             # спільним media_group_id, а знайти решту за ним API не дає.
             # Індекс тут, а не в SCHEMA: на старих БД колонки ще немає.
@@ -764,6 +790,61 @@ def get_duplicate_photo_message_id(
         row = cur.fetchone()
         return row["message_id"] if row else None
 
+def set_photo_hash(chat_id: int, message_id: int, phash: int, hash_file_id: str | None) -> None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE photo_messages SET phash=%s, hash_file_id=%s WHERE chat_id=%s AND message_id=%s",
+            (phash, hash_file_id, chat_id, message_id),
+        )
+
+
+def photos_with_hash(chat_id: int, since_ts: int, exclude_message_id: int) -> list[dict]:
+    """Фото чату з хешем, від найстарішого. За місяць це кілька тисяч рядків —
+    відстань рахуємо в Python, щоб не залежати від бітових функцій Postgres."""
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT message_id, user_id, ts_utc, phash, hash_file_id FROM photo_messages
+               WHERE chat_id=%s AND ts_utc >= %s AND phash IS NOT NULL AND message_id != %s
+               ORDER BY ts_utc""",
+            (chat_id, since_ts, exclude_message_id),
+        )
+        return cur.fetchall()
+
+
+def add_news_item(
+    chat_id: int,
+    message_id: int,
+    user_id: int | None,
+    ts_utc: int,
+    kind: str,
+    text: str | None,
+    urls: list[str],
+    media_hash: int | None,
+    embedding: list[float] | None,
+    reply_to_message_id: int | None,
+) -> None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO news_items (chat_id, message_id, user_id, ts_utc, kind, text, urls,
+                                       media_hash, embedding, reply_to_message_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s::text[], %s, %s::real[], %s)
+               ON CONFLICT (chat_id, message_id) DO NOTHING""",
+            (chat_id, message_id, user_id, ts_utc, kind, text, urls, media_hash, embedding,
+             reply_to_message_id),
+        )
+
+
+def recent_news_items(chat_id: int, since_ts: int) -> list[dict]:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT message_id, user_id, ts_utc, kind, text, urls, media_hash, embedding,
+                      reply_to_message_id
+               FROM news_items WHERE chat_id=%s AND ts_utc >= %s ORDER BY ts_utc""",
+            (chat_id, since_ts),
+        )
+        return cur.fetchall()
+
+
 def upsert_user_traits(user_id: int, traits_json: dict, updated_at_utc: int):
     import json as _json
     with db() as conn, conn.cursor() as cur:
@@ -903,6 +984,8 @@ def cleanup_old_data(days: int):
         deleted_limits += cur.rowcount
 
         cur.execute("DELETE FROM chat_posts WHERE ts_utc < %s", (cutoff_ts,))
+        news_cutoff = int((now_kyiv - timedelta(days=NEWS_RETENTION_DAYS)).timestamp())
+        cur.execute("DELETE FROM news_items WHERE ts_utc < %s", (news_cutoff,))
         cur.execute("DELETE FROM message_reactions WHERE reacted_utc < %s", (cutoff_ts,))
 
         conn.commit()
