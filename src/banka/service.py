@@ -6,6 +6,7 @@
 новину з різницею в секунди, і другий має побачити вже записаний перший.
 """
 import asyncio
+import html
 from datetime import timezone
 
 from telegram import Chat, Message, Update
@@ -216,6 +217,11 @@ async def _check_news(msg: Message, chat: Chat, media_hash: int | None, skip_rep
         await send_banka(msg, chat, verdict.original.message_id, "новина")
 
 
+def mention(user) -> str:
+    """Тег, що надсилає людині сповіщення, навіть якщо в неї немає @username."""
+    return f'<a href="tg://user?id={user.id}">{html.escape(user.full_name or "автор")}</a>'
+
+
 async def send_banka(msg: Message, chat: Chat, original_message_id: int, what: str) -> None:
     """Саркастична відповідь на баян. Без історії чату: для підколки досить
     ролі бота, профілю автора й посилання, а 14k токенів переписки коштували
@@ -243,7 +249,9 @@ async def send_banka(msg: Message, chat: Chat, original_message_id: int, what: s
         history=[],
     )
     bot_message = await msg.reply_text(
-        format_telegram_html(response), parse_mode=ParseMode.HTML, disable_web_page_preview=True
+        f"{mention(user)}, банка! 🫙\n{format_telegram_html(response)}",
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
     )
     log.info(f"Banka: відповідь {bot_message.message_id} на msg {msg.message_id} ({what}, оригінал {original_message_id})")
     await db_call(

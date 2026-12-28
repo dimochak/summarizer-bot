@@ -343,6 +343,10 @@ async def test_on_banka_only_in_panbot_chats(monkeypatch):
     assert len(created) == 1
 
 
+def test_mention_escapes_name():
+    assert service.mention(NS(id=7, full_name="<Петро & Ко>")) == '<a href="tg://user?id=7">&lt;Петро &amp; Ко&gt;</a>'
+
+
 async def test_send_banka_has_no_chat_history(monkeypatch):
     seen = {}
 
@@ -361,5 +365,5 @@ async def test_send_banka_has_no_chat_history(monkeypatch):
     await service.send_banka(msg, CHAT, 42, "новина")
     assert seen["history"] == []
     assert "/c/777/42" in seen["user_message"] and config.BANKA_JAR_URL in seen["user_message"]
-    assert msg.replies == ["Знову баян"]
+    assert msg.replies == ['<a href="tg://user?id=5">Оля</a>, банка! 🫙\nЗнову баян']
     assert "add_message" in seen["db"]
