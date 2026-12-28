@@ -50,6 +50,26 @@ consecutive replies read it from cache at 5% of the input price. On real calls t
 the reply cost by ~60%. Each reply logs its tokens and cost:
 `PanBotEngine gpt-6.2-sol: in 15382 (кеш: читання 14537, запис 0), out 42, ≈$0.0033`.
 
+**Банка on reposts (баяни).** In PanBot chats every post is checked in the background
+(`src/banka/`), one at a time per chat, so two people forwarding the same news seconds apart
+are still caught. On a repost the bot replies with a sarcastic comment linking the original and
+the donation jar, written by the main model **without chat history** (persona, author profile
+and the link are enough: ~$0.006 per reply instead of ~$0.04). Your own repost is never a банка,
+and neither is a reply to the original.
+- *Pictures*: the same file (`file_unique_id`) → банка. A resaved, compressed or slightly
+  cropped copy is found by a 64-bit dHash and confirmed by the Decisions API comparing the two
+  pictures; until it has been watched on real data it only logs (`BANKA_IMAGE_NEAR_REPLY`).
+- *News*: cheap pre-filter (forward from a channel, a link, a caption, plain text of 80+ chars) →
+  Decisions "news or chatter?" (channel forwards skip it) → embedding of the text without links →
+  the original among other people's news of the last 72 h: same link; same video preview or
+  near-identical text; otherwise up to 5 nearest by cosine go to a Decisions judge. Cosine alone
+  can't decide: on a week of real news, paraphrased repeats scored 0.6–0.77, same as different
+  news on the same topic. The judge sees the post type (`[відео]`/`[фото]`/`[текст]`): a video of
+  an event after a text news item is new material. A last question — "would someone who read the
+  original learn something important?" — keeps updates (the bridge now closed in both directions,
+  confirmed numbers) from being called reposts. On 22–28.12 it found 8 reposts.
+  Cost: ~$0.3–0.5/month for detection plus ~$0.006 per reply.
+
 **Pictures.** Call the bot in a reply to a photo, or in the photo's own caption
 ("ботяндра, що тут написано?"), and it sees the picture: reads text from screenshots,
 describes what's on it, judges memes. The image goes both to the fact-gathering agent
@@ -230,6 +250,19 @@ EDIT_MIN_PROBABILITY=0.5    # "change this picture" without «намалюй»
 REPLY_MIN_PROBABILITY=0.4   # reply in text (otherwise a reaction) when not addressed by name
 DRAW_MIN_PROBABILITY=0.5    # "draw" asked without the imperative («можеш намалювати…?»)
 
+# Банка on reposts (src/banka)
+BANKA_WINDOW_HOURS=72              # look for the original among news of the last N hours
+BANKA_EMBED_MODEL=text-embedding-3-small
+BANKA_NEWS_MIN_PROBABILITY=0.4     # "news or chatter?"
+BANKA_COS_CANDIDATE=0.55           # nearest posts above this go to the judge
+BANKA_COS_NEAR_IDENTICAL=0.93      # near-identical text skips the judge
+BANKA_DUP_MIN_PROBABILITY=0.8      # judge: same news
+BANKA_NEW_INFO_MAX_PROBABILITY=0.7 # ...unless it adds something important
+BANKA_IMAGE_HASH_DISTANCE=10       # dHash bits for a picture candidate
+BANKA_IMAGE_LOOKBACK_DAYS=30
+BANKA_IMAGE_SAME_MIN_PROBABILITY=0.8
+BANKA_IMAGE_NEAR_REPLY=false       # resaved pictures: log only until enabled
+
 # Autonomous rules (set from the chat by the creator)
 RULES_OPENAI_MODEL_NAME=gpt-5.4-nano  # parsing new rules only
 RULES_GEMINI_MODEL_NAME=gemini-3.5-flash-lite
@@ -313,6 +346,7 @@ src/
   daily_stats/         # "Цифри дня" block of the daily post
   draw/                # "Ботяндра, намалюй…" — images via gpt-image, own daily limits; faces by /face_on
   save/                # "save" reply -> copy of the picture in your private chat
+  banka/               # банка on reposted pictures and news (hash, embeddings, Decisions judge)
   tools/               # config, database, handlers, scheduler
 ```
 
