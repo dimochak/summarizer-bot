@@ -16,18 +16,28 @@ concurrency:
 
 jobs:
   deploy:
+    # Лише пуш у master цього репозиторію. Без перевірки події й репозиторію
+    # PR із форку, де гілка теж зветься master, після своїх лінтерів запускав
+    # деплой (чужий код не їхав, але прод передеплоювався без нашого відома).
     if: >
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'master'
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      # Дії закріплені на комітах: тег чи гілку автор дії може тихо перевісити,
+      # а цей крок має доступ до FLY_API_TOKEN.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          # Саме той коміт, що пройшов лінтери, а не те, що встигло з'явитись у master потім.
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Set up Flyctl
-        uses: superfly/flyctl-actions/setup-flyctl@master
+        uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa  # master на 07.12.2026
 
       - name: Deploy to Fly
         env:
