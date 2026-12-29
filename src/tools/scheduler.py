@@ -1,3 +1,5 @@
+import html
+import re
 from datetime import datetime, time as dtime, timedelta, timezone
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes, Application
@@ -7,9 +9,12 @@ from src.tools.db import db_call, get_enabled_chat_ids, cleanup_old_data
 from src.tools.utils import local_midnight_bounds, utc_ts
 from src.daily_stats.digest import day_stats_block
 from src.top_posts.digest import top_posts_block
+from src.daily_cartoon.cartoon import enabled_for as cartoon_enabled, make_daily_cartoon, remember_cartoon
 from src.traits.compose_traits import refresh_stale_user_traits
 
 TELEGRAM_MESSAGE_LIMIT = 4096
+# Підпис до фото — до 1024 символів видимого тексту (теги не рахуються).
+TELEGRAM_CAPTION_LIMIT = 1024
 
 # Час щоденного поста за Києвом.
 DAILY_POST_TIME = dtime(23, 59)
@@ -32,7 +37,7 @@ async def send_daily_summary_to_chat(app: Application,
                                      chat_id: int,
                                      start_local: datetime,
                                      end_local: datetime):
-    """Щоденний пост: «Цифри дня» і топ постів за реакціями.
+    """Щоденний пост: «Цифри дня», топ постів за реакціями і карикатура дня.
 
     Текстовий підсумок тем від моделі тут більше не генеруємо: хто хоче
     його, кличе /summary_last_day (і там цифр дня немає — лише в цьому пості).
@@ -64,12 +69,28 @@ async def send_daily_summary_to_chat(app: Application,
         config.log.info(f"Daily post: у чаті {chat_id} за день нема що показати, пост пропущено")
         return
 
-    def compose(parts):
+    def compose(parts, comment=""):
+        head = f"<b>#Підсумки_дня — {start_local.date():%d.%m.%Y}</b>\n\n"
+        if comment:
+            head += f"<i>{html.escape(comment)}</i>\n\n"
         return (
-            f"<b>#Підсумки_дня — {start_local.date():%d.%m.%Y}</b>\n\n"
-            + "\n\n".join(parts) + "\n\n"
+            head + "\n\n".join(parts) + "\n\n"
             "<i>Повний підсумок дня — /summary_last_day</i>"
         )
+
+    cartoon = await make_daily_cartoon(chat.id, start_ts, end_ts) if cartoon_enabled(chat.id) else None
+    if cartoon is not None:
+        caption = fit_caption(compose, stats, top, cartoon.caption)
+        try:
+            post = await app.bot.send_photo(
+                chat_id=chat.id, photo=cartoon.image, caption=caption, parse_mode=ParseMode.HTML,
+            )
+        except Exception as e:
+            # Без поста день не лишаємо: нижче вийде звичайний текст.
+            config.log.exception(f"Daily post: фото з карикатурою не пішло в чат {chat_id}: {e}")
+        else:
+            await remember_cartoon(chat.id, post.message_id, utc_ts(post.date), cartoon)
+            return
 
     text = compose(blocks)
     if len(text) > TELEGRAM_MESSAGE_LIMIT and top:
@@ -81,6 +102,31 @@ async def send_daily_summary_to_chat(app: Application,
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
+
+
+def visible_length(text: str) -> int:
+    """Скільки символів побачить Telegram: без тегів, у UTF-16 (емодзі — 2)."""
+    plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+    return len(plain.encode("utf-16-le")) // 2
+
+
+def fit_caption(compose, stats: str, top: str, comment: str) -> str:
+    """Підпис до фото в межах ліміту. Жертвуємо по черзі: нижніми рядками цифр
+    (баяни, бот — другорядне), рештою цифр, коментарем; топ лишається до кінця."""
+    stat_lines = stats.split("\n") if stats else []
+    candidates = []
+    # Заголовок «Цифри дня» і пульс (перші два рядки) — найменше, що варто показувати.
+    for keep in range(len(stat_lines), 1, -1):
+        candidates.append(([b for b in ("\n".join(stat_lines[:keep]), top) if b], comment, keep))
+    if top:
+        candidates += [([top], comment, 0), ([top], "", 0)]
+    for parts, note, keep in candidates:
+        text = compose(parts, note)
+        if visible_length(text) <= TELEGRAM_CAPTION_LIMIT:
+            if keep < len(stat_lines):
+                config.log.info(f"Daily post: у підпис влізло {keep} з {len(stat_lines)} рядків цифр")
+            return text
+    return compose([], comment)
 
 
 async def send_all_summaries_job(context: ContextTypes.DEFAULT_TYPE):

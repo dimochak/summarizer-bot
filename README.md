@@ -11,6 +11,14 @@ the provider is configured per chat.
 **Daily post.** At 23:59 (Europe/Kyiv) it posts **#Підсумки_дня**: the day's numbers
 ("Цифри дня") followed by the top posts by reactions (see below), and a pointer to `/summary_last_day`
 for the full summary of that day. If there is nothing to show, nothing is posted.
+In `IMAGE_CHAT_IDS` the post is a picture: an ironic cartoon of the day's most interesting topic,
+with a one-line comment, the numbers and the top in the caption. First the main model reads all
+of the day's messages (reply chains and reactions marked), groups them into 3–7 topics and picks
+the liveliest one (most people, replies and reactions; never a tragedy); then a short second call
+turns that topic, with its details and quotes, into a cartoon for gpt-image. The caption is capped
+at 1024 characters, so the bottom lines of the numbers go first when it is long. Chat members are
+drawn only as generic characters, never with their faces. ~$0.12 a day; it doesn't use the
+"намалюй" limits. If the cartoon fails, the post goes out as text (`src/daily_cartoon/`).
 
 **Цифри дня.** Plain SQL, no model calls, ~0.3 s per chat: message count vs the previous
 week's average (and a 30-day record, once there are 14 days of history), the busiest
@@ -241,6 +249,7 @@ IMAGE_QUALITY=high          # ~$0.055 per 1024x1024 image
 IMAGE_SIZE=1024x1024
 IMAGE_DAILY_LIMIT=2         # images per person per chat per day
 IMAGE_CHAT_DAILY_LIMIT=2    # images per chat per day, hard cap (~$0.11/day per chat)
+DAILY_CARTOON=true          # cartoon of the day in the daily post (IMAGE_CHAT_IDS only)
 
 # OpenAI Decisions API — cheap filters answered with probabilities (src/core/decisions.py)
 DECISIONS_MODEL=gpt-6-luna
@@ -346,6 +355,7 @@ src/
   alerts/              # air raid alert GIFs
   top_posts/           # posts and reactions for the digest's top by reactions
   daily_stats/         # "Цифри дня" block of the daily post
+  daily_cartoon/       # cartoon of the day for the daily post
   draw/                # "Ботяндра, намалюй…" — images via gpt-image, own daily limits; faces by /face_on
   save/                # "save" reply -> copy of the picture in your private chat
   banka/               # банка on reposted pictures and news (hash, embeddings, Decisions judge)
