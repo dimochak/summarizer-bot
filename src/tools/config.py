@@ -88,11 +88,14 @@ BANKA_DUP_MIN_PROBABILITY = float(os.getenv("BANKA_DUP_MIN_PROBABILITY", "0.8"))
 BANKA_NEW_INFO_MAX_PROBABILITY = float(os.getenv("BANKA_NEW_INFO_MAX_PROBABILITY", "0.7"))
 # Схожі картинки: хеш відбирає кандидатів, Decisions порівнює самі картинки.
 BANKA_IMAGE_HASH_DISTANCE = int(os.getenv("BANKA_IMAGE_HASH_DISTANCE", "10"))
+# Ближче за це — та сама картинка без Decisions. Різні картинки в чаті
+# відрізняються від найближчої на 18+ біт, а перезбережений мем 29.12 мав 3 біти
+# і p(та сама)=0.55: на `detail=low` дрібна копія збиває модель.
+BANKA_IMAGE_SURE_DISTANCE = int(os.getenv("BANKA_IMAGE_SURE_DISTANCE", "4"))
 BANKA_IMAGE_LOOKBACK_DAYS = int(os.getenv("BANKA_IMAGE_LOOKBACK_DAYS", "30"))
 BANKA_IMAGE_SAME_MIN_PROBABILITY = float(os.getenv("BANKA_IMAGE_SAME_MIN_PROBABILITY", "0.8"))
-# Схожі (не байт-у-байт) картинки на історії не перевірити — файлів у базі
-# немає. Тож спершу лише пишемо в лог, банку вмикаємо, коли подивимось.
-BANKA_IMAGE_NEAR_REPLY = os.getenv("BANKA_IMAGE_NEAR_REPLY", "false").lower() in ("1", "true", "yes")
+# Відповідати на схожі (не байт-у-байт) картинки; false — лише лог.
+BANKA_IMAGE_NEAR_REPLY = os.getenv("BANKA_IMAGE_NEAR_REPLY", "true").lower() in ("1", "true", "yes")
 
 # Правила автономних реакцій: фільтр біжить на багатьох повідомленнях, тож
 # потрібна швидка й дешева модель, а не основна.
@@ -336,7 +339,7 @@ log.info(
 log.info(
     f"BANKA: window={BANKA_WINDOW_HOURS}h, embed={BANKA_EMBED_MODEL}, news>={BANKA_NEWS_MIN_PROBABILITY}, "
     f"cos {BANKA_COS_CANDIDATE}/{BANKA_COS_NEAR_IDENTICAL}, dup>={BANKA_DUP_MIN_PROBABILITY}, "
-    f"new_info<{BANKA_NEW_INFO_MAX_PROBABILITY}, image hash<={BANKA_IMAGE_HASH_DISTANCE}, "
+    f"new_info<{BANKA_NEW_INFO_MAX_PROBABILITY}, image hash<={BANKA_IMAGE_HASH_DISTANCE} (sure<={BANKA_IMAGE_SURE_DISTANCE}), "
     f"image near reply={'on' if BANKA_IMAGE_NEAR_REPLY else 'log only'}"
 )
 log.info(
