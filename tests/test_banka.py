@@ -317,6 +317,22 @@ async def test_resaved_photo(svc, monkeypatch, reply_on):
     assert svc["banka"] == ([(3, "картинка")] if reply_on else [])
 
 
+@pytest.mark.parametrize(("bits", "same", "expected"), [
+    (3, 0.55, [(3, "картинка")]),  # мем 29.12: Decisions сумнівався, але хеш майже той самий
+    (7, 0.55, []),                 # далі від порогу певності — вирішує Decisions
+    (7, 0.95, [(3, "картинка")]),
+])
+async def test_near_photo_sure_distance_skips_decisions(svc, monkeypatch, bits, same, expected):
+    monkeypatch.setattr(config, "BANKA_IMAGE_NEAR_REPLY", True)
+    files = {"small": _jpeg(_picture(6), size=(90, 67)), "old": _jpeg(_picture(6))}
+    new_hash = media.dhash(files["small"])
+    flipped = new_hash ^ ((1 << bits) - 1)  # рівно `bits` різних бітів
+    svc["same"] = same
+    svc["photos"] = [{"message_id": 3, "user_id": 2, "ts_utc": NOW - 3600, "phash": flipped, "hash_file_id": "old"}]
+    await service.check_message(FakeBot(files), FakeMsg(photo=[size("small", 90, 67)]), CHAT)
+    assert svc["banka"] == expected
+
+
 async def test_resaved_own_photo_is_not_banka(svc, monkeypatch):
     monkeypatch.setattr(config, "BANKA_IMAGE_NEAR_REPLY", True)
     pic = _picture(5)

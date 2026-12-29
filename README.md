@@ -57,8 +57,9 @@ the donation jar, written by the main model **without chat history** (persona, a
 and the link are enough: ~$0.006 per reply instead of ~$0.04). Your own repost is never a банка,
 and neither is a reply to the original.
 - *Pictures*: the same file (`file_unique_id`) → банка. A resaved, compressed or slightly
-  cropped copy is found by a 64-bit dHash and confirmed by the Decisions API comparing the two
-  pictures; until it has been watched on real data it only logs (`BANKA_IMAGE_NEAR_REPLY`).
+  cropped copy is found by a 64-bit dHash. Up to 4 differing bits it is the same picture
+  outright (different pictures in the chat are 18+ bits apart); 5–10 bits go to the Decisions API,
+  which compares the two pictures. `BANKA_IMAGE_NEAR_REPLY=false` turns these replies into log lines.
 - *News*: cheap pre-filter (forward from a channel, a link, a caption, plain text of 80+ chars) →
   Decisions "news or chatter?" (channel forwards skip it) → embedding of the text without links →
   the original among other people's news of the last 72 h: same link; same video preview or
@@ -259,9 +260,10 @@ BANKA_COS_NEAR_IDENTICAL=0.93      # near-identical text skips the judge
 BANKA_DUP_MIN_PROBABILITY=0.8      # judge: same news
 BANKA_NEW_INFO_MAX_PROBABILITY=0.7 # ...unless it adds something important
 BANKA_IMAGE_HASH_DISTANCE=10       # dHash bits for a picture candidate
+BANKA_IMAGE_SURE_DISTANCE=4        # ...this close: same picture without Decisions
 BANKA_IMAGE_LOOKBACK_DAYS=30
 BANKA_IMAGE_SAME_MIN_PROBABILITY=0.8
-BANKA_IMAGE_NEAR_REPLY=false       # resaved pictures: log only until enabled
+BANKA_IMAGE_NEAR_REPLY=true        # resaved pictures: reply (false — log only)
 
 # Autonomous rules (set from the chat by the creator)
 RULES_OPENAI_MODEL_NAME=gpt-5.4-nano  # parsing new rules only

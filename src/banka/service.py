@@ -137,6 +137,11 @@ async def _near_duplicate_photo(bot, msg: Message, chat: Chat, media_hash: int, 
     # Самоповтор — не баян, і вдруге за те саме людину не підколюємо.
     if any(r["user_id"] == msg.from_user.id for r in close):
         return None
+    nearest = close[0]
+    bits = media.distance(nearest["phash"], media_hash)
+    if bits <= config.BANKA_IMAGE_SURE_DISTANCE:
+        log.info(f"Banka: msg {msg.message_id} vs {nearest['message_id']} — хеш відрізняється на {bits} біт, та сама")
+        return nearest["message_id"]
     new_bytes = await media.download(bot, file_id)
     for row in close[:NEAR_PHOTO_COMPARE_LIMIT]:
         if not row["hash_file_id"]:
