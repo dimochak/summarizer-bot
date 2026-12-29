@@ -217,6 +217,8 @@ IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "high")
 IMAGE_SIZE = os.getenv("IMAGE_SIZE", "1024x1024")
 IMAGE_DAILY_LIMIT = int(os.getenv("IMAGE_DAILY_LIMIT", "2"))            # на людину в чаті
 IMAGE_CHAT_DAILY_LIMIT = int(os.getenv("IMAGE_CHAT_DAILY_LIMIT", "2"))   # на весь чат
+# Карикатура найцікавішої теми дня в «Підсумках дня» (лише в IMAGE_CHAT_IDS), ~$0.12 на день.
+DAILY_CARTOON = os.getenv("DAILY_CARTOON", "true").lower() in ("1", "true", "yes")
 
 
 # Люди, для яких «save» спрацьовує лише з фіксованою імовірністю (46%).
@@ -364,5 +366,6 @@ log.info(f"VOICE_MAX_SECONDS={VOICE_MAX_SECONDS}")
 log.info(f"VOICE_DAILY_LIMIT={VOICE_DAILY_LIMIT}")
 log.info(
     f"IMAGE: chats={IMAGE_CHAT_IDS}, model={IMAGE_MODEL_NAME}, quality={IMAGE_QUALITY}, "
-    f"size={IMAGE_SIZE}, limits={IMAGE_DAILY_LIMIT}/людину, {IMAGE_CHAT_DAILY_LIMIT}/чат"
+    f"size={IMAGE_SIZE}, limits={IMAGE_DAILY_LIMIT}/людину, {IMAGE_CHAT_DAILY_LIMIT}/чат, "
+    f"daily_cartoon={'on' if DAILY_CARTOON else 'off'}"
 )
