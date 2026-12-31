@@ -410,8 +410,40 @@ async def remember_replied(msg: Message, chat: Chat) -> None:
             f"kind={media_kind(reply) or 'text'}, text_len={len(message_body(reply))}, "
             f"forwarded={'yes' if reply.forward_origin else 'no'}, "
             f"media_group={'yes' if reply.media_group_id else 'no'}, "
-            f"unknown={','.join(sorted(getattr(reply, 'api_kwargs', None) or {})) or 'none'}"
+            f"unknown={unknown_shapes(reply)}"
         )
+
+
+def shape_of(value, depth: int = 0) -> str:
+    """Структура значення без самих значень: ключі й типи, для діагностики.
+
+    Напр. {text:str, media{type:str}} — щоб побачити, як влаштоване поле,
+    якого бібліотека не знає, не пишучи в лог чужий вміст."""
+    if depth >= 6:
+        return "…"
+    if isinstance(value, dict):
+        inner = ", ".join(
+            f"{k}{shape_of(v, depth + 1) if isinstance(v, (dict, list)) else ':' + type(v).__name__}"
+            for k, v in list(value.items())[:40]
+        )
+        return "{" + inner + "}"
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        first = value[0]
+        item = shape_of(first, depth + 1) if isinstance(first, (dict, list)) else type(first).__name__
+        return f"[{len(value)}×{item}]"
+    return type(value).__name__
+
+
+def unknown_shapes(msg) -> str:
+    """Поля, яких бібліотека не знає (новіший Bot API): назви, а для словників — структура."""
+    extra = getattr(msg, "api_kwargs", None) or {}
+    parts = []
+    for key in sorted(extra):
+        value = extra[key]
+        parts.append(key + shape_of(value) if isinstance(value, (dict, list)) else key)
+    return ",".join(parts) or "none"
 
 
 PRIVATE_DIAG_FIELDS = (
@@ -436,8 +468,7 @@ async def log_private_update(update: Update, context: ContextTypes.DEFAULT_TYPE)
         f"forwarded={getattr(origin, 'type', None) or 'no'}, "
         f"media_group={'yes' if msg.media_group_id else 'no'}, "
         f"protected={bool(msg.has_protected_content)}, spoiler={bool(msg.has_media_spoiler)}, "
-        # Поля, яких бібліотека не знає (новіший Bot API), — лише назви.
-        f"unknown={','.join(sorted(getattr(msg, 'api_kwargs', None) or {})) or 'none'}"
+        f"unknown={unknown_shapes(msg)}"
     )
 
 

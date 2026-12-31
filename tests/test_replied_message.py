@@ -163,6 +163,20 @@ async def test_private_update_logs_types_not_content(monkeypatch):
 async def test_private_update_logs_unknown_field_names(monkeypatch):
     lines = []
     monkeypatch.setattr(config.log, "info", lambda text: lines.append(text))
-    odd = msg(forward_origin=CHANNEL, api_kwargs={"live_photo": {"secret": "x"}, "foo": 1})
+    odd = msg(forward_origin=CHANNEL, api_kwargs={"live_photo": {"caption": "таємниця"}, "foo": 1})
     await handlers.log_private_update(NS(effective_message=odd), None)
-    assert "fields=none" in lines[0] and "unknown=foo,live_photo" in lines[0] and "secret" not in lines[0]
+    assert "fields=none" in lines[0] and "unknown=foo,live_photo{caption:str}" in lines[0]
+    assert "таємниця" not in lines[0]
+
+
+async def test_unknown_dict_fields_log_structure_without_values(monkeypatch):
+    lines = []
+    monkeypatch.setattr(config.log, "info", lambda text: lines.append(text))
+    rich = {"text": "секретний текст", "entities": [{"type": "bold", "offset": 0}],
+            "media": {"type": "video", "video": {"file_id": "abc", "duration": 10}}, "items": []}
+    odd = msg(forward_origin=CHANNEL, api_kwargs={"rich_message": rich, "forward_date": 1})
+    await handlers.log_private_update(NS(effective_message=odd), None)
+    line = lines[0]
+    assert ("unknown=forward_date,rich_message{text:str, entities[1×{type:str, offset:int}], "
+            "media{type:str, video{file_id:str, duration:int}}, items[]}") in line
+    assert "секретний" not in line and "abc" not in line and "video:" not in line.split("media{type:str, ")[1][:6]
