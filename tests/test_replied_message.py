@@ -157,3 +157,12 @@ async def test_private_update_logs_types_not_content(monkeypatch):
     assert "fields=caption,video" in line and "text_len=14" in line
     assert "forwarded=channel" in line and "media_group=yes" in line and "protected=True" in line
     assert "таємний" not in line, "вміст особистих повідомлень у лог не пишемо"
+    assert "unknown=none" in line
+
+
+async def test_private_update_logs_unknown_field_names(monkeypatch):
+    lines = []
+    monkeypatch.setattr(config.log, "info", lambda text: lines.append(text))
+    odd = msg(forward_origin=CHANNEL, api_kwargs={"live_photo": {"secret": "x"}, "foo": 1})
+    await handlers.log_private_update(NS(effective_message=odd), None)
+    assert "fields=none" in lines[0] and "unknown=foo,live_photo" in lines[0] and "secret" not in lines[0]

@@ -409,7 +409,8 @@ async def remember_replied(msg: Message, chat: Chat) -> None:
             f"Reply to unseen msg {reply.message_id} in chat {chat.id}: "
             f"kind={media_kind(reply) or 'text'}, text_len={len(message_body(reply))}, "
             f"forwarded={'yes' if reply.forward_origin else 'no'}, "
-            f"media_group={'yes' if reply.media_group_id else 'no'}"
+            f"media_group={'yes' if reply.media_group_id else 'no'}, "
+            f"unknown={','.join(sorted(getattr(reply, 'api_kwargs', None) or {})) or 'none'}"
         )
 
 
@@ -434,7 +435,9 @@ async def log_private_update(update: Update, context: ContextTypes.DEFAULT_TYPE)
         f"text_len={len(message_body(msg))}, "
         f"forwarded={getattr(origin, 'type', None) or 'no'}, "
         f"media_group={'yes' if msg.media_group_id else 'no'}, "
-        f"protected={bool(msg.has_protected_content)}, spoiler={bool(msg.has_media_spoiler)}"
+        f"protected={bool(msg.has_protected_content)}, spoiler={bool(msg.has_media_spoiler)}, "
+        # Поля, яких бібліотека не знає (новіший Bot API), — лише назви.
+        f"unknown={','.join(sorted(getattr(msg, 'api_kwargs', None) or {})) or 'none'}"
     )
 
 
