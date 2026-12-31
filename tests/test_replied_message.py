@@ -180,3 +180,57 @@ async def test_unknown_dict_fields_log_structure_without_values(monkeypatch):
     assert ("unknown=forward_date,rich_message{text:str, entities[1×{type:str, offset:int}], "
             "media{type:str, video{file_id:str, duration:int}}, items[]}") in line
     assert "секретний" not in line and "abc" not in line and "video:" not in line.split("media{type:str, ")[1][:6]
+
+
+# --- пости у форматі rich_message (поле, якого не знає python-telegram-bot) ---
+
+RICH = {"rich_message": {"blocks": [
+    {"type": "heading", "text": "Підсумки року"},
+    {"type": "photo", "photo": {"file_id": "x"}},
+    {"type": "paragraph", "text": "  Штурми зірвано.  "},
+    {"type": "paragraph", "text": ""},
+    "сміття",
+]}}
+
+
+def test_rich_message_text_is_read_from_blocks():
+    from src.panbot.helpers import message_body, rich_text
+    post = msg(forward_origin=CHANNEL, api_kwargs=RICH)
+    assert rich_text(post) == "Підсумки року\nШтурми зірвано."
+    assert message_body(post) == "Підсумки року\nШтурми зірвано."
+    assert media_kind(post) == "довгий пост"
+
+
+@pytest.mark.parametrize("extra", [None, {}, {"rich_message": None}, {"rich_message": {"blocks": "x"}},
+                                   {"rich_message": {"blocks": [{"text": 5}]}}])
+def test_rich_message_malformed_gives_empty_text(extra):
+    from src.panbot.helpers import rich_text
+    assert rich_text(msg(api_kwargs=extra)) == ""
+
+
+def test_quoted_rich_post_is_given_whole():
+    block = get_quoted_block(ask(msg(forward_origin=CHANNEL, api_kwargs=RICH)))
+    assert "переслано з «Vae Victis ✙» [довгий пост]" in block
+    assert '"Підсумки року\nШтурми зірвано."' in block
+    assert "не бачиш" not in block
+
+
+def test_replied_rich_post_is_recorded():
+    assert replied_record(msg(api_kwargs=RICH)) == "[довгий пост] Підсумки року\nШтурми зірвано."
+
+
+async def test_on_message_stores_rich_post_without_replying(db, monkeypatch):
+    monkeypatch.setattr(config, "KNOWN_CHAT_IDS", {-100})
+    replied = []
+
+    async def no_call(*args):
+        replied.append(args)
+
+    monkeypatch.setattr(handlers, "_call_or_rules", no_call)
+    monkeypatch.setattr(handlers, "schedule_reaction", lambda *a: replied.append(a))
+    post = msg(message_id=1544288, forward_origin=CHANNEL, api_kwargs=RICH)
+    await handlers.on_message(NS(effective_message=post, effective_chat=NS(id=-100)), None)
+    stored = [args for name, args in db["rows"] if name == "add_message"]
+    assert stored and stored[0][1] == 1544288
+    assert stored[0][5] == "[довгий пост] Підсумки року\nШтурми зірвано."
+    assert replied == [], "на сам пересланий пост бот не реагує й не відповідає"
