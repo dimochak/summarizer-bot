@@ -300,6 +300,8 @@ def add_message(
             ),
         )
         conn.commit()
+        # True — записали; False — таке повідомлення вже було.
+        return cur.rowcount == 1
 
 
 def ensure_chat_record(chat: Chat, *, enable_default: int = 1):

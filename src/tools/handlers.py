@@ -33,6 +33,9 @@ from src.draw.handler import (
 from src.panbot.engine.core import PanBotEngine
 from src.panbot.engine.summary import SummaryEngine
 from src.panbot.helpers import (
+    media_kind,
+    message_body,
+    replied_record,
     BOT_TRIGGERS,
     should_reply,
     check_summary_request,
@@ -373,6 +376,68 @@ async def _call_or_rules(context, msg: Message, chat: Chat) -> None:
         schedule_rules(context, msg)
 
 
+async def remember_replied(msg: Message, chat: Chat) -> None:
+    """Дописує в історію повідомлення, на яке відповіли, якщо бот його не отримав.
+
+    Буває, що Telegram не доставляє боту повідомлення (31.12 — альбом,
+    пересланий з каналу), але його текст приходить разом із реплаєм на нього.
+    Без запису ланцюжок реплаїв обривався, і на «а це про що?» у відповідь на
+    відповідь бота модель вже не бачила оригіналу."""
+    reply = msg.reply_to_message
+    if reply is None or reply.date is None:
+        return
+    ts = reply.date if reply.date.tzinfo else reply.date.replace(tzinfo=timezone.utc)
+    if (datetime.now(timezone.utc) - ts).days >= config.DB_RETENTION_DAYS:
+        return  # прибирання однаково його видалить
+    record = replied_record(reply)
+    if record is None:
+        return
+    user = reply.from_user
+    try:
+        added = await db_call(
+            add_message, chat.id, reply.message_id,
+            user.id if user else None, user.username if user else None,
+            user.full_name if user else None,
+            record, None, utc_ts(ts.astimezone(timezone.utc)),
+        )
+    except Exception as e:
+        config.log.warning(f"Не вдалось дописати повідомлення {reply.message_id}, на яке відповіли: {e}")
+        return
+    if added:
+        # Діагностика: які саме повідомлення до бота не доходять.
+        config.log.info(
+            f"Reply to unseen msg {reply.message_id} in chat {chat.id}: "
+            f"kind={media_kind(reply) or 'text'}, text_len={len(message_body(reply))}, "
+            f"forwarded={'yes' if reply.forward_origin else 'no'}, "
+            f"media_group={'yes' if reply.media_group_id else 'no'}"
+        )
+
+
+PRIVATE_DIAG_FIELDS = (
+    "text", "caption", "photo", "video", "animation", "document", "paid_media", "story",
+    "poll", "sticker", "voice", "video_note", "audio",
+)
+
+
+async def log_private_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Діагностика: що саме Telegram віддає боту в особистих — без самого вмісту.
+
+    Перешли боту в особисті пост, який він «не бачить» у чаті, і тут буде
+    видно, з чим він приходить (відео, платне медіа, підпис, захист вмісту)."""
+    msg = update.effective_message
+    if msg is None:
+        return
+    origin = msg.forward_origin
+    config.log.info(
+        f"Private update {msg.message_id}: fields="
+        f"{','.join(f for f in PRIVATE_DIAG_FIELDS if getattr(msg, f, None)) or 'none'}, "
+        f"text_len={len(message_body(msg))}, "
+        f"forwarded={getattr(origin, 'type', None) or 'no'}, "
+        f"media_group={'yes' if msg.media_group_id else 'no'}, "
+        f"protected={bool(msg.has_protected_content)}, spoiler={bool(msg.has_media_spoiler)}"
+    )
+
+
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg: Message = update.effective_message
     chat: Chat = update.effective_chat
@@ -382,6 +447,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await db_call(ensure_chat_record, chat)
+    await remember_replied(msg, chat)
 
     text = msg.text or msg.caption
     if text is None:

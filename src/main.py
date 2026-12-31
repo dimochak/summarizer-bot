@@ -15,6 +15,7 @@ from src.banka.service import on_banka
 from src.reactions.react import log_reaction_assets
 from src.tools.db import close_pool, init_db
 from src.tools.handlers import (
+    log_private_update,
     on_message,
     on_photo,
     on_voice,
@@ -83,6 +84,11 @@ def main():
     app.add_handler(
         MessageHandler(~filters.StatusUpdate.ALL & ~filters.COMMAND, register_post),
         group=-1,
+    )
+    # Діагностика особистих повідомлень боту: лише типи вмісту, без тексту.
+    app.add_handler(
+        MessageHandler(filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE, log_private_update),
+        group=-2,
     )
     app.add_handler(
         MessageReactionHandler(
