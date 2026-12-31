@@ -8,16 +8,116 @@ try:
 except KeyError:
     _encoder = tiktoken.get_encoding("cl100k_base")
 
+# Тип медіа в повідомленні — у порядку перевірки. Підпис до медіа лежить
+# у caption, а не в text: раніше бот читав лише text і не бачив підписів
+# пересланих відео (31.12: резюме поста з каналу Vae Victis).
+MEDIA_KINDS = (
+    ("paid_media", "платне медіа"),
+    ("photo", "фото"),
+    ("video", "відео"),
+    ("animation", "гіфка"),
+    ("video_note", "кружечок"),
+    ("voice", "голосове"),
+    ("audio", "аудіо"),
+    ("sticker", "стікер"),
+    ("poll", "опитування"),
+    ("story", "сторіз"),
+    ("document", "файл"),
+)
+# Довгий пост з каналу переказати просять найчастіше — даємо його майже цілком.
+REPLIED_CHARS = 4000
+
+
+def media_kind(message) -> str | None:
+    for attr, label in MEDIA_KINDS:
+        if getattr(message, attr, None):
+            return label
+    return None
+
+
+def message_body(message) -> str:
+    """Текст повідомлення: у звичайного — text, у медіа — підпис (caption)."""
+    return (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+
+
+def author_of(message) -> str:
+    user = getattr(message, "from_user", None)
+    name = getattr(user, "full_name", None)
+    if name and getattr(user, "id", None) not in (1087968824, 777000):
+        return name
+    sender_chat = getattr(message, "sender_chat", None)
+    return getattr(sender_chat, "title", None) or name or "учасник"
+
+
+def forwarded_from(message) -> str | None:
+    origin = getattr(message, "forward_origin", None)
+    if origin is None:
+        return None
+    chat = getattr(origin, "chat", None) or getattr(origin, "sender_chat", None)
+    user = getattr(origin, "sender_user", None)
+    return (
+        getattr(chat, "title", None)
+        or getattr(user, "full_name", None)
+        or getattr(origin, "sender_user_name", None)
+        or "інше джерело"
+    )
+
+
 def get_quoted_block(message) -> str:
+    """Повідомлення, на яке відповідають, — для промпту.
+
+    Його текст приходить разом із реплаєм, навіть коли самого повідомлення
+    бот не отримав і в базі його немає. Без тексту (відео без підпису, вміст,
+    який Telegram ботам не віддає) — явна позначка: інакше модель на «зроби
+    резюме цього» переказувала останній пост із фону чату."""
+    reply = getattr(message, "reply_to_message", None)
+    if reply is None:
+        return ""
     try:
-        if getattr(message, "reply_to_message", None):
-            quoted = message.quote.text if hasattr(message, "quote") and message.quote else ""
-            if not quoted:
-                quoted = message.reply_to_message.text or ""
-            return f'\n\nЦитований фрагмент бота (додатковий контекст):\n"{quoted}"'
-    except Exception:
-        pass
-    return ""
+        body = message_body(reply)
+        kind = media_kind(reply)
+        source = forwarded_from(reply)
+        who = author_of(reply)
+        if source:
+            who += f", переслано з «{source}»"
+        if kind:
+            who += f" [{kind}]"
+        lines = ["", "", "ПОВІДОМЛЕННЯ, НА ЯКЕ ВІДПОВІДАЮТЬ (від " + who + "):"]
+        if body:
+            if len(body) > REPLIED_CHARS:
+                body = body[:REPLIED_CHARS] + "…"
+            lines.append(f'"{body}"')
+            if kind and kind != "фото":
+                lines.append(f"(Сам вміст «{kind}» ти не бачиш — лише цей текст.)")
+        elif kind == "фото":
+            lines.append("(Підпису немає — дивись на саму картинку.)")
+        else:
+            lines.append(
+                f"(Тексту немає{f' — це {kind}, якого ти не бачиш' if kind else ''}. "
+                "Якщо просять переказати, пояснити чи оцінити саме це повідомлення — "
+                "прямо скажи, що не бачиш його вмісту, і не підставляй замість нього "
+                "інші повідомлення з чату.)"
+            )
+        quote = getattr(getattr(message, "quote", None), "text", None)
+        if quote:
+            lines.append(f'Людина цитує з нього саме цей фрагмент: "{quote}"')
+        return "\n".join(lines)
+    except Exception as e:
+        config.log.warning(f"Quoted block failed: {e}")
+        return ""
+
+
+def replied_record(reply) -> str | None:
+    """Текст для історії про повідомлення, на яке відповіли, або None — не записувати.
+
+    Фото й стікери без тексту в історію не пишемо й зазвичай (шум), тож і тут ні."""
+    body = message_body(reply)
+    kind = media_kind(reply)
+    if not body and kind in (None, "фото", "стікер"):
+        return None
+    prefix = f"[{kind}] " if kind else ""
+    return prefix + (body or "(без тексту)")
+
 
 def get_traits_block(user_id) -> str:
     """Профіль співрозмовника для промпту — лише дані.
