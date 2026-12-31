@@ -28,16 +28,38 @@ MEDIA_KINDS = (
 REPLIED_CHARS = 4000
 
 
+RICH_KIND = "довгий пост"
+
+
+def rich_text(message) -> str:
+    """Текст поста у форматі rich_message — з'єднані текстові блоки.
+
+    Такі пости (31.12 — пересланий з каналу Vae Victis) приходять без text і
+    caption: вміст лежить у rich_message.blocks[].text, а цього поля не знає
+    жодна версія python-telegram-bot, тож воно опиняється в api_kwargs.
+    Блоки без тексту (картинки тощо) пропускаємо."""
+    rich = (getattr(message, "api_kwargs", None) or {}).get("rich_message")
+    blocks = rich.get("blocks") if isinstance(rich, dict) else None
+    if not isinstance(blocks, list):
+        return ""
+    parts = (block.get("text") for block in blocks if isinstance(block, dict))
+    return "\n".join(part.strip() for part in parts if isinstance(part, str) and part.strip())
+
+
 def media_kind(message) -> str | None:
     for attr, label in MEDIA_KINDS:
         if getattr(message, attr, None):
             return label
+    if "rich_message" in (getattr(message, "api_kwargs", None) or {}):
+        return RICH_KIND
     return None
 
 
 def message_body(message) -> str:
-    """Текст повідомлення: у звичайного — text, у медіа — підпис (caption)."""
-    return (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+    """Текст повідомлення: text, у медіа — підпис (caption), у rich_message — блоки."""
+    return (
+        getattr(message, "text", None) or getattr(message, "caption", None) or rich_text(message)
+    ).strip()
 
 
 def author_of(message) -> str:
@@ -87,7 +109,7 @@ def get_quoted_block(message) -> str:
             if len(body) > REPLIED_CHARS:
                 body = body[:REPLIED_CHARS] + "…"
             lines.append(f'"{body}"')
-            if kind and kind != "фото":
+            if kind and kind not in ("фото", RICH_KIND):
                 lines.append(f"(Сам вміст «{kind}» ти не бачиш — лише цей текст.)")
         elif kind == "фото":
             lines.append("(Підпису немає — дивись на саму картинку.)")

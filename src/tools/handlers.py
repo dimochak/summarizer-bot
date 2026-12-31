@@ -33,6 +33,8 @@ from src.draw.handler import (
 from src.panbot.engine.core import PanBotEngine
 from src.panbot.engine.summary import SummaryEngine
 from src.panbot.helpers import (
+    RICH_KIND,
+    rich_text,
     media_kind,
     message_body,
     replied_record,
@@ -484,7 +486,11 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await remember_replied(msg, chat)
 
     text = msg.text or msg.caption
-    if text is None:
+    # Пост у форматі rich_message (без text і caption): пишемо в історію, щоб
+    # підсумки й «зроби резюме цього» його бачили, але реакцій і відповідей
+    # на сам пост не запускаємо — це пересланий матеріал, а не репліка.
+    rich = rich_text(msg) if text is None else ""
+    if text is None and not rich:
         return
 
     ts = msg.date
@@ -498,10 +504,13 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         (msg.from_user and msg.from_user.id) or None,
         (msg.from_user and msg.from_user.username) or None,
         (msg.from_user and msg.from_user.full_name) or None,
-        str(text) if text is not None else None,
+        str(text) if text is not None else f"[{RICH_KIND}] {rich}",
         (msg.reply_to_message and msg.reply_to_message.message_id) or None,
         utc_ts(ts.astimezone(timezone.utc)),
     )
+    if text is None:
+        config.log.info(f"Stored rich message {msg.message_id} in chat {chat.id}: {len(rich)} chars")
+        return
 
     # Реакція-картинка на згадку теми (наприклад, Кличка) — у фоні.
     schedule_reaction(context, msg, text, chat.id)
