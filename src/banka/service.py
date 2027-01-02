@@ -121,7 +121,7 @@ async def check_message(bot, msg: Message, chat: Chat, record_only: bool = False
         if thumb is not None:
             media_hash = await _hash(bot, thumb.file_id)
 
-    await _check_news(msg, chat, media_hash, skip_reply=replied or record_only)
+    await _check_news(bot, msg, chat, media_hash, skip_reply=replied or record_only)
 
 
 async def _hash(bot, file_id: str) -> int | None:
@@ -169,15 +169,42 @@ async def _near_duplicate_photo(bot, msg: Message, chat: Chat, media_hash: int, 
     return None
 
 
-async def _check_news(msg: Message, chat: Chat, media_hash: int | None, skip_reply: bool) -> None:
+async def _screenshot_text(bot, msg: Message, chat: Chat) -> str:
+    """Текст допису, якщо картинка — скрін новини; інакше ""."""
+    size = media.read_size(msg)
+    if size is None:
+        return ""
+    try:
+        text = await media.screenshot_text(await media.download(bot, size.file_id), chat.id)
+    except Exception as e:
+        log.warning(f"Banka: не вдалось прочитати скрін msg {msg.message_id}: {e}")
+        return ""
+    if text:
+        log.info(f"Banka: msg {msg.message_id} — скрін допису, {len(text)} символів")
+    return text
+
+
+async def _check_news(bot, msg: Message, chat: Chat, media_hash: int | None, skip_reply: bool) -> None:
     text = msg.text or msg.caption
     kind = post_kind(msg) or "text"
     has_media = kind != "text"
     channel = news.from_channel(msg)
+    screenshot = False
     if not news.is_candidate(text, has_media=has_media, forwarded_from_channel=channel):
-        return
+        # Скрін допису з підписом «краса ж»: уся новина — на самій картинці.
+        if (text or "").lstrip().startswith("/"):
+            return
+        shot = await _screenshot_text(bot, msg, chat)
+        caption = (text or "").strip()
+        text = f"{caption}\n\n{shot}" if caption and shot else shot
+        if not news.is_candidate(text, has_media=True, forwarded_from_channel=False):
+            return
+        screenshot = True
 
-    if channel:
+    if channel or screenshot:
+        # Скрін чужого допису — той самий репост, що й пересилання з каналу.
+        # Класифікатор тут шкодить: особистий допис депутатки з каналу він
+        # новиною не вважає (p=0.0), хоч у чаті це саме переслана новина.
         p_news = 1.0
     else:
         try:
@@ -209,7 +236,8 @@ async def _check_news(msg: Message, chat: Chat, media_hash: int | None, skip_rep
     since = ts - config.BANKA_WINDOW_HOURS * 3600
     recent = [news.Post.from_row(r) for r in await db_call(recent_news_items, chat.id, since)]
     log.info(
-        f"Banka: msg {msg.message_id} — новина (p={p_news:.2f}{', з каналу' if channel else ''}), "
+        f"Banka: msg {msg.message_id} — новина (p={p_news:.2f}{', з каналу' if channel else ''}"
+        f"{', скрін' if screenshot else ''}), "
         f"порівнюю з {len(recent)}"
     )
 
