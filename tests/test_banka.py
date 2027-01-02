@@ -357,6 +357,47 @@ async def test_on_banka_only_in_panbot_chats(monkeypatch):
     msg.from_user = NS(id=5, full_name="Оля", is_bot=False)
     await service.on_banka(NS(message=msg, effective_chat=CHAT), context)
     assert len(created) == 1
+    msg.from_user = NS(id=42, full_name="Інший бот", is_bot=True)
+    await service.on_banka(NS(message=msg, effective_chat=CHAT), context)
+    assert len(created) == 1, "сторонніх ботів не перевіряємо"
+
+
+@pytest.mark.parametrize("anon_id", [1087968824, 136817688])
+async def test_on_banka_anonymous_sender_is_record_only(monkeypatch, anon_id):
+    calls = []
+
+    async def fake_check(bot, msg, chat, record_only=False):
+        calls.append(record_only)
+
+    monkeypatch.setattr(config, "PANBOT_CHAT_IDS", {CHAT_ID})
+    monkeypatch.setattr(service, "check_message", fake_check)
+    tasks = []
+    context = NS(bot=None, application=NS(create_task=lambda coro, update=None: tasks.append(coro)))
+    msg = FakeMsg(text="x" * 100)
+    msg.from_user = NS(id=anon_id, full_name="Group", is_bot=True)
+    await service.on_banka(NS(message=msg, effective_chat=CHAT), context)
+    await tasks[0]
+    assert calls == [True]
+
+
+async def test_record_only_stores_news_and_hash_without_banka(svc, monkeypatch):
+    """Новина від анонімного адміна 02.01 («щоб вважатись багатим») не потрапила
+    в news_items, і той самий пост учасника через 6 хвилин лишився без банки."""
+    monkeypatch.setattr(config, "BANKA_IMAGE_NEAR_REPLY", True)
+    svc["duplicate"] = 7
+    svc["verdict"] = news.Verdict(post(10, user_id=2), "judge", 0.7, 0.9, 0.05)
+    pic = _picture(7)
+    svc["photos"] = [{"message_id": 3, "user_id": 2, "ts_utc": NOW - 600,
+                      "phash": media.dhash(_jpeg(pic)), "hash_file_id": "old"}]
+    files = {"small": _jpeg(pic, size=(90, 67))}
+    msg = FakeMsg(caption="Щоб вважатися багатим в Україні, треба заробляти $5000, — WID " + "x" * 60,
+                  photo=[size("small", 90, 67)], user_id=1087968824)
+    await service.check_message(FakeBot(files), msg, CHAT, record_only=True)
+    assert svc["banka"] == []
+    assert "get_duplicate_photo_message_id" not in names(svc) and "photos_with_hash" not in names(svc)
+    assert "set_photo_hash" in names(svc) and "add_news_item" in names(svc)
+    stored = next(c for c in svc["db"] if c[0] == "add_news_item")
+    assert stored[1][2] == 1087968824
 
 
 def test_mention_escapes_name():

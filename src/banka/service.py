@@ -34,6 +34,8 @@ from src.tools.utils import message_link, utc_ts
 log = config.log
 
 NEAR_PHOTO_COMPARE_LIMIT = 3
+# GroupAnonymousBot (анонімний адмін) і Channel_Bot (пост від імені каналу).
+ANONYMOUS_SENDER_IDS = frozenset({1087968824, 136817688})
 
 _locks: dict[int, asyncio.Lock] = {}
 _engine: PanBotEngine | None = None
@@ -51,17 +53,22 @@ async def on_banka(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
     if msg is None or chat is None or chat.id not in config.PANBOT_CHAT_IDS:
         return
-    # Без автора не відрізнити баян від самоповтору (пости від імені каналу).
-    if msg.from_user is None or getattr(msg.from_user, "is_bot", False):
+    if msg.from_user is None:
         return
-    context.application.create_task(_process(context.bot, msg, chat), update=update)
+    # Анонімний адмін чи пост від імені каналу: автора не знати, тож баян не
+    # відрізнити від самоповтору й нема кого тегнути. Але такий пост може бути
+    # оригіналом для наступних, тому запам'ятовуємо його без відповіді.
+    record_only = msg.from_user.id in ANONYMOUS_SENDER_IDS
+    if getattr(msg.from_user, "is_bot", False) and not record_only:
+        return
+    context.application.create_task(_process(context.bot, msg, chat, record_only), update=update)
 
 
-async def _process(bot, msg: Message, chat: Chat) -> None:
+async def _process(bot, msg: Message, chat: Chat, record_only: bool = False) -> None:
     lock = _locks.setdefault(chat.id, asyncio.Lock())
     async with lock:
         try:
-            await check_message(bot, msg, chat)
+            await check_message(bot, msg, chat, record_only=record_only)
         except Exception as e:
             log.exception(f"Banka: перевірка msg {msg.message_id} у чаті {chat.id} впала: {e}")
 
@@ -73,7 +80,8 @@ def _ts(msg: Message) -> int:
     return utc_ts(date.astimezone(timezone.utc))
 
 
-async def check_message(bot, msg: Message, chat: Chat) -> None:
+async def check_message(bot, msg: Message, chat: Chat, record_only: bool = False) -> None:
+    """record_only: лише хеш картинки й запис новини, без пошуку оригіналу й банки."""
     user_id = msg.from_user.id
     replied = False
     media_hash: int | None = None
@@ -83,7 +91,7 @@ async def check_message(bot, msg: Message, chat: Chat) -> None:
         hash_size, compare_size = sizes
         # Той самий ідентифікатор, що пише on_photo: найбільше фото або сам документ.
         file_unique_id = msg.photo[-1].file_unique_id if msg.photo else msg.document.file_unique_id
-        original = await db_call(
+        original = None if record_only else await db_call(
             get_duplicate_photo_message_id,
             chat.id,
             file_unique_id,
@@ -97,7 +105,7 @@ async def check_message(bot, msg: Message, chat: Chat) -> None:
         media_hash = await _hash(bot, hash_size.file_id)
         if media_hash is not None:
             await db_call(set_photo_hash, chat.id, msg.message_id, media_hash, compare_size.file_id)
-            if not replied:
+            if not replied and not record_only:
                 original = await _near_duplicate_photo(bot, msg, chat, media_hash, compare_size.file_id)
                 if original:
                     if config.BANKA_IMAGE_NEAR_REPLY:
@@ -113,7 +121,7 @@ async def check_message(bot, msg: Message, chat: Chat) -> None:
         if thumb is not None:
             media_hash = await _hash(bot, thumb.file_id)
 
-    await _check_news(msg, chat, media_hash, skip_reply=replied)
+    await _check_news(msg, chat, media_hash, skip_reply=replied or record_only)
 
 
 async def _hash(bot, file_id: str) -> int | None:
