@@ -226,7 +226,7 @@ def size(file_id, w, h, unique=None):
 def svc(monkeypatch):
     """Підміняє БД, моделі й відповідь; повертає журнал."""
     log = {"db": [], "banka": [], "news_p": 0.9, "verdict": None, "duplicate": None, "photos": [],
-           "same": 0.95, "classified": []}
+           "same": 0.95, "classified": [], "shot": "", "read": []}
 
     async def fake_db_call(func, *args, **kwargs):
         name = func.__name__
@@ -260,7 +260,14 @@ def svc(monkeypatch):
     monkeypatch.setattr(news, "news_probability", fake_news_p)
     monkeypatch.setattr(news, "embed", fake_embed)
     monkeypatch.setattr(news, "find_original", fake_find_original)
+    async def fake_screenshot(data, chat_id=None):
+        log["read"].append(data)
+        if isinstance(log["shot"], Exception):
+            raise log["shot"]
+        return log["shot"]
+
     monkeypatch.setattr(media, "same_picture_probability", fake_same)
+    monkeypatch.setattr(media, "screenshot_text", fake_screenshot)
     return log
 
 
@@ -341,6 +348,62 @@ async def test_resaved_own_photo_is_not_banka(svc, monkeypatch):
     files = {"small": _jpeg(pic, size=(90, 67))}
     await service.check_message(FakeBot(files), FakeMsg(photo=[size("small", 90, 67)]), CHAT)
     assert svc["banka"] == []
+
+
+BEZUHLA = ("Ми з Claude розколупали мій e-ink планшет на Android 11 і перепрошили його на Debian Linux. "
+           "Тепер він вічний. 2027-ий рік, привіт.")
+
+
+def screenshot_msg(caption="краса ж"):
+    return FakeMsg(caption=caption, photo=[size("small", 90, 67), size("mid", 320, 240), size("big", 1280, 960)])
+
+
+async def test_news_screenshot_with_short_caption(svc):
+    """02.01: скрін допису Безуглої з X з підписом «краса ж» після того самого
+    допису, пересланого з її каналу, лишився без банки."""
+    svc["shot"] = BEZUHLA
+    svc["verdict"] = news.Verdict(post(1545948, user_id=2), "near_identical", 0.99, None, None)
+    files = {"small": _jpeg(_picture(8), size=(90, 67)), "big": b"big-bytes"}
+    await service.check_message(FakeBot(files), screenshot_msg(), CHAT)
+    assert svc["read"] == [b"big-bytes"], "текст читаємо з найбільшого фото до 1280 px"
+    assert svc["classified"] == [], "скрін допису — як пересилання з каналу, без класифікатора"
+    stored = next(c for c in svc["db"] if c[0] == "add_news_item")
+    assert stored[1][5] == "краса ж\n\n" + BEZUHLA
+    assert svc["banka"] == [(1545948, "новина")]
+
+
+async def test_screenshot_without_caption_is_stored_as_original(svc):
+    svc["shot"] = BEZUHLA
+    files = {"small": _jpeg(_picture(8), size=(90, 67)), "big": b"big-bytes"}
+    await service.check_message(FakeBot(files), screenshot_msg(caption=None), CHAT, record_only=True)
+    stored = next(c for c in svc["db"] if c[0] == "add_news_item")
+    assert stored[1][5] == BEZUHLA and svc["banka"] == []
+
+
+@pytest.mark.parametrize("shot", ["", "Привіт", RuntimeError("модель недоступна")])
+async def test_plain_photo_or_unreadable_screenshot_is_not_news(svc, shot):
+    svc["shot"] = shot
+    files = {"small": _jpeg(_picture(9), size=(90, 67)), "big": b"big-bytes"}
+    await service.check_message(FakeBot(files), screenshot_msg(caption="Пупупууу"), CHAT)
+    assert "add_news_item" not in names(svc) and svc["classified"] == [] and svc["banka"] == []
+
+
+async def test_caption_news_does_not_read_screenshot(svc):
+    files = {"small": _jpeg(_picture(8), size=(90, 67))}
+    await service.check_message(FakeBot(files), screenshot_msg(caption="Новина з підписом " + "x" * 40), CHAT)
+    assert svc["read"] == [] and "add_news_item" in names(svc)
+
+
+async def test_text_chatter_does_not_read_screenshot(svc):
+    await service.check_message(FakeBot(), FakeMsg(text="ок"), CHAT)
+    assert svc["read"] == []
+
+
+def test_read_size_prefers_largest_up_to_1280():
+    assert media.read_size(screenshot_msg()).file_id == "big"
+    huge = FakeMsg(photo=[size("s", 90, 67), size("m", 800, 600), size("xl", 2560, 1920)])
+    assert media.read_size(huge).file_id == "m"
+    assert media.read_size(FakeMsg(text="x")) is None
 
 
 async def test_on_banka_only_in_panbot_chats(monkeypatch):
